@@ -1,7 +1,7 @@
 import { TILES, DISTRICTS, TERRAIN, LEVELS, CARDS, CHARACTERS, RULES as R } from './data.js';
 import { rent, buildCost, canBuild, ownedBy, partnerCost, sellValue, netWorth, hasUnion, nextDock, moon } from './engine.js';
-import * as art from './art.js';
-import { play, isMuted, toggleMute } from './audio.js';
+import { createWorld } from './world.js';
+import { play, isMuted, toggleMute, ambience } from './audio.js';
 import { localSession, onlineSession, savedLocal, savedToken, call } from './session.js';
 
 const $ = (q, el = document) => el.querySelector(q);
@@ -10,7 +10,10 @@ const esc = (t) => String(t).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const num = (n) => `<span class="num">${n}</span>`;
 const N = TILES.length;
-const pic = (c) => art.avatar(c, CHARACTERS[c].color);
+let world; const faces = []; let shellPic = ''; let bottlePic = '';
+const pic = (c) => `<span class="avatar" style="--c:${CHARACTERS[c].color}"><img src="${faces[c]}" alt=""></span>`;
+const small = () => matchMedia('(max-width:860px),(max-aspect-ratio:1/1)').matches;
+const HERO = (text) => `<section class="hero"><h1>Gelgit</h1><p>${text}</p></section>`;
 
 let session = null; let shown = null; let queue = []; let playing = false; let busy = false; let tall = false;
 const me = { name: localStorage.getItem('gelgit.ad') || '', char: Number(localStorage.getItem('gelgit.karakter')) || 0 };
@@ -26,11 +29,10 @@ const on = (q, fn, el = app) => el.querySelectorAll(q).forEach((b) => b.addEvent
 
 // ---------- giriş ve lobi ----------
 function home() {
-  session = null; shown = null; queue = [];
+  session = null; shown = null; queue = []; world.setMode('home', stage('home'));
   const code = new URLSearchParams(location.search).get('oda')?.toUpperCase().slice(0, 5) || '';
   const saved = savedLocal();
-  app.innerHTML = `<div class="home"><section class="hero"><svg viewBox="0 0 520 360" aria-hidden="true">${art.island()}</svg>
-    <h1>Gelgit</h1><p>Zar at, adacık al, suyun yükseldiği anı kolla. Takımadanın en zengini kalan kazanır.</p></section>
+  app.innerHTML = `<div class="home">${HERO('Zar at, adacık al, suyun yükseldiği anı kolla.')}
     <section class="box"><div><label for="ad">Adın</label><input id="ad" type="text" maxlength="14" autocomplete="nickname" value="${esc(me.name)}" placeholder="Kaptan"></div>
     <div><span class="lab">Karakterin</span><div class="chars">${CHARACTERS.map((c, i) => `<button data-char="${i}" aria-pressed="${i === me.char}">${pic(i)}${c.kind}</button>`).join('')}</div></div>
     ${code ? `<button class="main" id="gir">${esc(code)} odasına katıl</button>` : '<button class="main" id="kur">Arkadaşlarla oda kur</button>'}
@@ -54,6 +56,14 @@ function home() {
   on('#bot', () => { remember(); botSetup(); });
   on('#devam', () => startLocal({ resume: saved }));
   on('#kural', rules);
+}
+
+// Sahnenin arayüzden boş kalan alanı
+function stage(mode) {
+  const w = innerWidth; const h = innerHeight; const s = small(); document.body.dataset.mode = mode;
+  if (mode === 'home') return s ? { x: 0, y: 0, w, h: h * 0.42 } : { x: 0, y: 0, w: w * 0.6, h };
+  if (!s) return { x: 246, y: 26, w: w - 262, h: h - 158 };
+  const top = $('.side')?.offsetHeight || 150; return { x: 4, y: top + 6, w: w - 8, h: h - top - 214 };
 }
 
 function botSetup() {
@@ -98,8 +108,9 @@ async function exit() {
 }
 
 function lobby(room) {
+  if (document.body.dataset.mode !== 'home') world.setMode('home', stage('home'));
   const host = room.you === 0; const link = `${location.origin}/?oda=${room.code}`;
-  app.innerHTML = `<div class="home"><section class="hero"><svg viewBox="0 0 520 360" aria-hidden="true">${art.island()}</svg><h1>Gelgit</h1><p>Linki arkadaşlarına gönder. Katılanlar burada görünür.</p></section>
+  app.innerHTML = `<div class="home">${HERO('Linki arkadaşlarına gönder, katılanlar masaya otursun.')}
     <section class="box"><div class="row"><div class="grow"><span class="lab">Oda kodu</span><div class="code">${esc(room.code)}</div></div><button id="link">Linki kopyala</button></div>
     <div class="seats">${room.seats.map((x, i) => `<div class="seat">${pic(x.char)}<b>${esc(x.name)}</b><small>${x.bot ? 'bot' : i === 0 ? 'kurucu' : ''}${i === room.you ? ' (sen)' : ''}</small>${host && i ? `<button class="plain" data-out="${i}">Çıkar</button>` : ''}</div>`).join('')}
     ${room.seats.length < 4 ? `<div class="seat empty"><b>Boş yer</b>${host ? '<button id="ekle">Bot ekle</button>' : ''}</div>` : ''}</div>
@@ -127,97 +138,50 @@ function rules() {
   on('#kapat', () => sheet.close(), sheet); sheet.showModal();
 }
 
-// ---------- tahta ----------
-let spots = []; let isle;
-function layout() {
-  tall = matchMedia('(max-width:860px),(max-aspect-ratio:1/1)').matches;
-  const [w, h] = tall ? [800, 940] : [1200, 820]; const a = w / 2 - 62; const b = h / 2 - 62; const e = 2 / 3.1;
-  const pts = []; const M = 3000;
-  for (let k = 0; k <= M; k++) {
-    const t = Math.PI / 2 + (k / M) * Math.PI * 2; const c = Math.cos(t); const s = Math.sin(t);
-    pts.push([w / 2 + a * Math.sign(c) * Math.abs(c) ** e, h / 2 + b * Math.sign(s) * Math.abs(s) ** e]);
-  }
-  const len = [0]; for (let k = 1; k <= M; k++) len.push(len[k - 1] + Math.hypot(pts[k][0] - pts[k - 1][0], pts[k][1] - pts[k - 1][1]));
-  let k = 0;
-  spots = TILES.map((_, i) => { while (len[k] < (len[M] * i) / N) k++; return pts[k]; });
-  isle = tall ? 'translate(148 270) scale(.97)' : 'translate(150 215) scale(1.02)';
-  return [w, h];
-}
-const SPOT_COLOR = { lighthouse: '#2c5f8a', bottle: '#3b8f86', dock: '#5fb3c4', diver: '#22607e', whirl: '#174a66', market: '#54407e', toll: '#6b4a3a' };
-
+// ---------- masa ----------
 function table() {
-  const [w, h] = layout();
-  app.innerHTML = `<div class="game"><div class="sea"><div class="table"><svg class="board" viewBox="0 0 ${w} ${h}">
-    <g transform="${isle}">${art.island()}</g><path class="rope" d="M${spots.map((p) => p.join(' ')).join('L')}Z"/>
-    ${TILES.map((t, i) => `<g class="islet ${t.d !== undefined ? DISTRICTS[t.d].terrain : ''}" data-i="${i}" tabindex="0" role="button" transform="translate(${spots[i].join(' ')}) scale(${tall ? 0.88 : 1})">
-      <circle class="halo" r="57"/><circle class="rim" r="52"/><circle r="46" fill="${t.d !== undefined ? DISTRICTS[t.d].color : SPOT_COLOR[t.kind]}"/><g class="pic"></g>
-      <text y="${t.d !== undefined ? 16 : 26}" ${t.name.length > 9 ? 'style="font-size:12.500px"' : ''}>${t.name}</text><text class="cost" y="${tall ? 34 : 33}"></text></g>`).join('')}
-    <g id="flags">${spots.map((p, i) => `<g data-f="${i}" transform="translate(${p.join(' ')}) scale(${tall ? 0.88 : 1})"></g>`).join('')}</g>    <g id="tokens"></g></svg><section class="panel" aria-live="polite"></section></div></div><aside class="side"></aside></div>`;
-  app.querySelectorAll('.islet').forEach((g) => {
-    const open = () => tileSheet(+g.dataset.i);
-    g.addEventListener('click', open); g.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } });
-  });
-  $('#tokens').innerHTML = shown.players.map((p, i) => `<g class="token" data-p="${i}"><circle r="21"/><g transform="translate(-16 -16) scale(.8)">${art.face(p.char)}</g></g>`).join('');
-  $('.side').innerHTML = `<div class="top"><b>Gelgit</b><button class="plain" id="ses"></button><button class="plain" id="kural">Kurallar</button><button class="plain" id="cik">Çık</button></div>
-    <div class="tide"></div><div class="people"></div><ul class="log"></ul>`;
-  const label = () => { $('#ses').textContent = isMuted() ? 'Sesi aç' : 'Sesi kapat'; }; label();
+  app.innerHTML = `<div class="game"><aside class="side"><div class="top"><b>Gelgit</b><button class="plain" id="ses"></button><button class="plain" id="kural">Kurallar</button><button class="plain" id="cik">Çık</button></div>
+    <div class="people"></div><div class="tide"></div><ul class="log"></ul></aside><section class="panel" aria-live="polite"></section></div>`;
+  const label = () => { $('#ses').textContent = isMuted() ? 'Ses kapalı' : 'Ses açık'; }; label();
   on('#ses', () => { toggleMute(); label(); }); on('#kural', rules);
   on('#cik', () => {
     sheet.innerHTML = `<h2>Oyundan çıkılsın mı?</h2><p>${session.online ? 'Yerini bir bot alır ve geri dönemezsin.' : 'Bu oyun silinir.'}</p><div class="row"><button class="grow" id="evet">Çık</button><button class="main grow" id="kapat">Oyunda kal</button></div>`;
     on('#kapat', () => sheet.close(), sheet); on('#evet', () => { sheet.close(); return exit(); }, sheet); sheet.showModal();
   });
+  hud(); world.setMode('game', stage('game')); world.setPlayers(shown.players.map((p) => ({ char: p.char, pos: p.pos }))); world.sync(TILES.map((_, i) => lot(shown, i)), shown); world.settle(); ambience();
 }
-addEventListener('resize', () => {
-  if (!shown || !$('.game')) return;
-  const was = tall; if (matchMedia('(max-width:860px),(max-aspect-ratio:1/1)').matches !== was) { table(); render(); }
-});
+const lot = (s, i) => {
+  const l = s.land[i]; if (!l) return null; const char = (p) => (p === null ? null : s.players[p].char);
+  return { owner: char(l.owner), partner: char(l.partner), level: l.level, union: l.owner !== null && hasUnion(s, i), price: l.owner === null ? TILES[i].price : rent(s, i) };
+};
 
-function placeToken(p, pos) {
-  const el = $(`.token[data-p="${p}"]`); if (!el) return;
-  const [w, h] = tall ? [800, 940] : [1200, 820]; const [x, y] = spots[pos];
-  const dx = w / 2 - x; const dy = h / 2 - y; const d = Math.hypot(dx, dy); const k = (p - (shown.players.length - 1) / 2) * 27;
-  el.style.transform = `translate(${x + (dx / d) * 56 - (dy / d) * k}px,${y + (dy / d) * 56 + (dx / d) * k}px)`;
+function hud() {
+  const s = shown; const left = R.tideRounds - ((s.round - 1) % R.tideRounds); const high = s.tide === 'high'; const glow = moon(s);
+  $('.tide').className = `tide ${high ? 'high' : ''}`;
+  $('.tide').innerHTML = `<i aria-hidden="true"></i><div><b>${high ? 'Su kabardı' : 'Su çekildi'}</b><span>${high ? 'Kıyı' : 'Tepe'} kiraları yüksek, ${left} tur sonra döner. Tur ${s.round}${s.limit ? `/${s.limit}` : ''}.${glow > 1 ? ` Dolunay: ${glow.toFixed(1).replace('.', ',')} kat kira.` : ''}</span></div>`;
+  $('.people').innerHTML = s.players.map((p, i) => `<div class="person ${i === s.turn && s.phase !== 'over' ? 'now' : ''} ${p.out ? 'out' : ''}" data-p="${i}" style="--c:${CHARACTERS[p.char].color}">${pic(p.char)}<div><b>${esc(p.name)}${i === session.you ? ' (sen)' : ''}</b><small>${p.out ? 'battı' : `${ownedBy(s, i).length} arsa, ${p.compass} pusula`}</small></div>${num(p.cash)}</div>`).join('');
 }
-
 function render() {
-  const s = shown; if (!$('.game')) return;
-  $('.game').classList.toggle('high', s.tide === 'high');
-  TILES.forEach((t, i) => {
-    const g = $(`.islet[data-i="${i}"]`); const l = s.land[i];
-    const k = tall ? 1.15 : 0.95; const y = l ? (tall ? -34 : -36) : (tall ? -23 : -32);
-    $('.pic', g).innerHTML = `<g transform="translate(${-20 * k} ${y}) scale(${k})">${!l ? art.SPOT_ICON[t.kind] : l.level ? art.BUILDING[l.level] : art.DISTRICT_ICON[t.d]}</g>`;
-    if (!l) { g.setAttribute('aria-label', t.name); return; }
-    const owned = l.owner !== null; $('.cost', g).textContent = owned ? rent(s, i) : t.price;
-    g.classList.toggle('union', owned && hasUnion(s, i));
-    const flag = (p, x, r) => `<g transform="translate(${x} -40)"><rect x="${-r}" y="${-r}" width="${2 * r}" height="${2 * r}" rx="5" fill="${CHARACTERS[s.players[p].char].color}" stroke="#12333a" stroke-width="2.500"/><g transform="scale(${r / 23}) translate(-20 -20)">${art.face(s.players[p].char)}</g></g>`;
-    $(`[data-f="${i}"]`).innerHTML = (owned ? flag(l.owner, tall ? 28 : 32, tall ? 15 : 18) : '') + (l.partner !== null ? flag(l.partner, -32, 13) : '');
-    g.setAttribute('aria-label', `${t.name}, ${owned ? `sahibi ${s.players[l.owner].name}, kira ${rent(s, i)}` : `boş, fiyat ${t.price}`}`);
-  });
-  s.players.forEach((p, i) => {
-    placeToken(i, p.pos); const el = $(`.token[data-p="${i}"]`);
-    el.style.display = p.out ? 'none' : ''; el.classList.toggle('now', i === s.turn);
-  });
-  const left = R.tideRounds - ((s.round - 1) % R.tideRounds); const high = s.tide === 'high'; const glow = moon(s);
-  $('.tide').innerHTML = `<b>${high ? 'Su kabardı' : 'Su çekildi'}</b><span>${high ? 'Kıyı' : 'Tepe'} kiraları yüksek. ${left} tur sonra döner. Tur ${s.round}${s.limit ? `/${s.limit}` : ''}.${glow > 1 ? ` Dolunay: kiralar ${glow.toFixed(1).replace('.', ',')} katı.` : ''}</span>`;
-  $('.people').innerHTML = s.players.map((p, i) => `<div class="person ${i === s.turn && s.phase !== 'over' ? 'now' : ''} ${p.out ? 'out' : ''}" data-p="${i}">${pic(p.char)}<div><b>${esc(p.name)}${i === session.you ? ' (sen)' : ''}</b><small>${p.out ? 'battı' : `${ownedBy(s, i).length} arsa, ${p.compass} pusula`}</small></div>${num(p.cash)}</div>`).join('');
-  panel();
+  if (!$('.game')) return;
+  hud(); world.sync(TILES.map((_, i) => lot(shown, i)), shown); panel();
 }
 
 const mine = () => shown.turn === session.you && shown.phase !== 'over';
-const diceRow = () => (shown.dice ? `<div class="dice">${shown.dice.map(art.dieFace).join('')}</div>` : '');
+const diceRow = () => (shown.dice ? `<div class="dice">${shown.dice.map((n) => `<span>${n}</span>`).join('')}</div>` : '');
 const chips = (list, attr, label) => `<div class="chips">${list.map((i) => `<button data-${attr}="${i}" style="--c:${DISTRICTS[TILES[i].d].color}">${label(i)}</button>`).join('')}</div>`;
 
 function panel() {
   const el = $('.panel'); const s = shown; const p = s.players[s.turn]; const t = TILES[p.pos]; const l = s.land[p.pos];
-  app.querySelectorAll('.target').forEach((x) => x.classList.remove('target'));
+  world.mark([]); if (s.dice && s.phase !== 'roll') world.showDice(s.dice); else world.hideDice();
+  world.focus(!['roll', 'steer', 'over', 'debt'].includes(s.phase) ? s.turn : null);
   if (s.phase === 'over') {
     const order = s.players.map((_, i) => i).sort((x, y) => (y === s.winner) - (x === s.winner) || netWorth(s, y) - netWorth(s, x));
-    el.innerHTML = `<h2>${s.winner === session.you ? 'Takımada senin!' : `${esc(s.players[s.winner].name)} kazandı`}</h2>${order.map((i) => `<div class="row">${pic(s.players[i].char)}<b class="grow">${esc(s.players[i].name)}</b>${num(netWorth(s, i))}</div>`).join('')}<button class="main" id="yeni">Ana sayfaya dön</button>`;
+    el.innerHTML = `<h2>${s.winner === session.you ? 'Takımada senin!' : `${esc(s.players[s.winner].name)} kazandı`}</h2><div class="score">${order.map((i) => `<div class="row">${pic(s.players[i].char)}<b class="grow">${esc(s.players[i].name)}</b>${num(netWorth(s, i))}</div>`).join('')}</div><button class="main" id="yeni">Ana sayfaya dön</button>`;
     on('#yeni', exit); return;
   }
   if (!mine()) {
     const doing = { roll: 'zar atacak', steer: 'rotasını seçiyor', buy: `${t.name} için düşünüyor`, partner: 'ortaklığı tartıyor', ferry: 'vapura bakıyor', diver: 'midye seçiyor', debt: 'borcu için arsa satıyor', end: 'turunu bitiriyor' }[s.phase];
-    el.innerHTML = `${diceRow()}<div class="row">${pic(p.char)}<div class="grow"><h2>${esc(p.name)}</h2><p>${doing}</p></div></div>`; return;
+    el.innerHTML = `${diceRow()}<div class="who">${pic(p.char)}<div><h2>${esc(p.name)}</h2><p>${doing}</p></div></div>`; return;
   }
   const buildable = ownedBy(s, s.turn).filter((i) => canBuild(s, i));
   const build = buildable.length ? `<p>${s.discount ? 'Yarı fiyatına kat çık:' : 'Bu tur bir kat çıkabilirsin:'}</p>${chips(buildable, 'build', (i) => `${TILES[i].name}: ${LEVELS[s.land[i].level + 1]} ${num(buildCost(s, i))}`)}` : '';
@@ -226,14 +190,14 @@ function panel() {
   if (s.phase === 'roll') html = `<h2>Sıra sende</h2><button class="main" data-do="roll">Zar at</button>${build}`;
   if (s.phase === 'steer') {
     const sum = s.dice[0] + s.dice[1]; const to = (d) => (p.pos + sum + d) % N;
-    [-1, 0, 1].forEach((d) => $(`.islet[data-i="${to(d)}"]`).classList.add('target'));
-    html = `${diceRow()}<h2>${sum} attın</h2><p>Pusula harcarsan bir eksik ya da bir fazla gidersin. ${p.compass} pusulan var.</p><button class="main" data-steer="0">${TILES[to(0)].name}, ${sum} adım</button>
+    world.mark([-1, 0, 1].map(to));
+    html = `${diceRow()}<h2>${sum} attın</h2><p class="hint">Pusula harcarsan bir eksik ya da bir fazla gidersin. ${p.compass} pusulan var.</p><button class="main" data-steer="0">${TILES[to(0)].name}, ${sum} adım</button>
       <div class="acts"><button data-steer="-1">${TILES[to(-1)].name}, ${sum - 1}</button><button data-steer="1">${TILES[to(1)].name}, ${sum + 1}</button></div>`;
   }
   if (s.phase === 'buy') html = ask(t.name, `${DISTRICTS[t.d].name}. Kabaran suda ${rent(s, p.pos, 'high')}, çekilen suda ${rent(s, p.pos, 'low')} kira getirir.`, `Satın al ${num(t.price)}`, 'buy');
   if (s.phase === 'partner') html = ask('Ortak ol', `${esc(s.players[l.owner].name)} ile ${t.name} arsasını paylaş, kirasının yüzde ${R.partnerShare * 100} payını al.`, `Ortak ol ${num(partnerCost(s, p.pos))}`, 'partner');
-  if (s.phase === 'ferry') { $(`.islet[data-i="${nextDock(p.pos)}"]`).classList.add('target'); html = ask('Vapur kalkıyor', `${TILES[nextDock(p.pos)].name} tarafına geçebilirsin.`, `Vapura bin ${num(R.ferryFee)}`, 'ferry'); }
-  if (s.phase === 'diver') html = `<h2>Bir midye aç</h2><p>İkisinde inci var, birinde ceza.</p><div class="shells">${[0, 1, 2].map((i) => `<button data-shell="${i}" aria-label="${i + 1}. midye"><svg viewBox="0 0 40 40">${art.SPOT_ICON.diver}</svg></button>`).join('')}</div>`;
+  if (s.phase === 'ferry') { world.mark([nextDock(p.pos)]); html = ask('Vapur kalkıyor', `${TILES[nextDock(p.pos)].name} tarafına geçebilirsin.`, `Vapura bin ${num(R.ferryFee)}`, 'ferry'); }
+  if (s.phase === 'diver') html = `<h2>Bir midye aç</h2><p>İkisinde inci var, birinde ceza.</p><div class="shells">${[0, 1, 2].map((i) => `<button data-shell="${i}" aria-label="${i + 1}. midye"><img src="${shellPic}" alt=""></button>`).join('')}</div>`;
   if (s.phase === 'debt') html = `<h2>${num(s.pending.total)} ödemelisin</h2><p>Kasanda ${p.cash} var. Satılacak arsayı seç:</p>${chips(ownedBy(s, s.turn), 'sell', (i) => `${TILES[i].name} ${num(sellValue(s, i))}`)}`;
   if (s.phase === 'end') html = `${diceRow()}<h2>${t.name}</h2>${build}<button class="main" data-do="end">Turu bitir</button>`;
   el.innerHTML = html;
@@ -270,7 +234,7 @@ async function drain() {
   await sleep(0);
   while (queue.length && shown) {
     const { ev, state, done } = queue.shift(); const fast = queue.length > 8 || document.hidden;
-    for (const e of ev) { if (!$('.game')) break; await animate(e, state, fast ? 0.15 : 1); }
+    for (const e of pair(ev)) { if (!$('.game')) break; await animate(e, state, fast ? 0.15 : 1); }
     const wasMine = shown.turn === session?.you; shown = state;
     if (!queue.length) playing = false;
     if (session) { render(); if (!wasMine && mine()) play('turn'); }
@@ -278,37 +242,46 @@ async function drain() {
   }
   playing = false;
 }
-function note(html) {
-  const n = document.createElement('div'); n.className = 'note'; n.innerHTML = html; $('.table').append(n); return n;
+function note(html, kind = '') {
+  const n = document.createElement('div'); n.className = `note ${kind}`; n.innerHTML = html; $('.game').append(n); return n;
 }
+const quake = () => { document.body.classList.remove('hit'); void document.body.offsetWidth; document.body.classList.add('hit'); };
 async function animate(e, next, k) {
-  const wait = (ms) => sleep(ms * k); const s = shown;
+  const s = shown; const ms = (n) => n * k; const wait = (n) => sleep(ms(n));
   switch (e.t) {
-    case 'dice': {
-      play('dice'); const el = $('.panel');
-      el.innerHTML = `<div class="dice roll">${art.dieFace(1 + Math.floor(Math.random() * 6))}${art.dieFace(1 + Math.floor(Math.random() * 6))}</div>`;
-      await wait(520); el.innerHTML = `<div class="dice">${e.dice.map(art.dieFace).join('')}</div>`; await wait(350); break;
-    }
-    case 'move': for (const pos of e.path) { placeToken(e.p, pos); play('step'); await wait(e.path.length > 8 ? 110 : 190); } s.players[e.p].pos = e.path.at(-1) ?? s.players[e.p].pos; break;
+    case 'dice': $('.panel').innerHTML = `<div class="who">${pic(s.players[e.p].char)}<h2>${esc(s.players[e.p].name)} zar atıyor</h2></div>`; await world.roll(e.dice, ms(1050), (n) => play('knock', 1 / n)); await wait(380); break;
+    case 'move': { const long = e.path.length > 8; await world.walk(e.p, e.path, ms(long ? 150 : 235), () => play('step')); s.players[e.p].pos = e.path.at(-1) ?? s.players[e.p].pos; await wait(120); break; }
     case 'cash': case 'lap': {
-      const row = $(`.person[data-p="${e.p}"]`); s.players[e.p].cash += e.n; $('.num', row).textContent = s.players[e.p].cash;
-      const f = document.createElement('span'); f.className = `float ${e.n < 0 ? 'minus' : ''}`; f.textContent = (e.n > 0 ? '+' : '') + e.n; row.append(f); setTimeout(() => f.remove(), 1200);
-      play(e.n < 0 ? 'pay' : 'gain'); await wait(380); break;
+      const list = e.group ?? [e]; const out = list.filter((x) => x.n < 0); const into = list.filter((x) => x.n > 0);
+      const big = Math.max(...list.map((x) => Math.abs(x.n)));
+      if (out.length && into.length) { if (big >= 150) quake(); play(big >= 150 ? 'rent' : 'pay'); await Promise.all(into.map((x) => world.pay(out[0].p, x.p, x.n, ms(720)))); }
+      else if (out.length) { play('pay'); await world.pay(out[0].p, null, big, ms(560)); } else { await world.pay(null, into[0].p, big, ms(620)); }
+      if (into.length) play('gain');
+      list.forEach((x) => count(x.p, x.n)); await wait(260); break;
     }
-    case 'card': { play('card'); const n = note(esc(CARDS[e.c].text)); await wait(2300); n.remove(); break; }
+    case 'card': { play('card'); const n = note(`<img src="${bottlePic}" alt=""><p>${esc(CARDS[e.c].text)}</p>`, 'letter'); await wait(2400); n.remove(); break; }
     case 'shell': {
-      const n = note(`<div class="shells">${e.shells.map((v, i) => `<div style="flex:1;opacity:${i === e.i ? 1 : 0.45}"><svg viewBox="0 0 40 40">${art.SPOT_ICON.diver}</svg><br><b>${v > 0 ? '+' : ''}${v}</b></div>`).join('')}</div>`);
-      await wait(1500); n.remove(); break;
+      play('card'); const n = note(`<div class="shells">${e.shells.map((v, i) => `<div class="${i === e.i ? 'pick' : ''}"><img src="${shellPic}" alt=""><b>${v > 0 ? '+' : ''}${v}</b></div>`).join('')}</div>`);
+      await wait(1600); n.remove(); break;
     }
-    case 'whirl': play('whirl'); await wait(500); break;
-    case 'bought': play('buy'); s.land[e.i] = next.land[e.i]; render(); app.querySelectorAll('.panel button').forEach((b) => { b.disabled = true; }); await wait(400); break;
-    case 'build': play('build'); s.land[e.i] = next.land[e.i]; render(); await wait(450); break;
-    case 'sold': s.land[e.i] = next.land[e.i]; render(); break;
-    case 'tide': { play('tide'); s.tide = e.tide; $('.game').classList.toggle('high', e.tide === 'high'); const n = note(e.tide === 'high' ? '<b>Su kabarıyor.</b><br>Şimdi kıyı mahalleleri kazandırır.' : '<b>Su çekiliyor.</b><br>Şimdi tepe mahalleleri kazandırır.'); await wait(1700); n.remove(); break; }
-    case 'out': { play('out'); const n = note(`<b>${esc(s.players[e.p].name)} battı.</b><br>Arsaları yeniden satışta.`); await wait(1800); n.remove(); break; }
+    case 'whirl': play('whirl'); await wait(450); break;
+    case 'bought': case 'build': case 'sold': s.land[e.i] = next.land[e.i]; world.lookAt(e.i); if (e.t !== 'sold') { play(e.t === 'build' ? 'build' : 'buy'); await wait(180); } hud(); await world.rise(e.i, lot(s, e.i), ms(620)); await wait(220); break;
+    case 'tide': { play('tide'); s.tide = e.tide; world.focus(null); world.tide(e.tide === 'high'); const n = note(e.tide === 'high' ? '<h2>Su kabarıyor</h2><p>Şimdi kıyı mahalleleri kazandırır.</p>' : '<h2>Su çekiliyor</h2><p>Şimdi tepe mahalleleri kazandırır.</p>', 'banner'); await wait(1900); n.remove(); break; }
+    case 'out': { play('out'); const n = note(`<h2>${esc(s.players[e.p].name)} battı</h2><p>Arsaları yeniden satışta.</p>`, 'banner'); await world.sink(e.p, ms(1700)); n.remove(); break; }
     case 'over': play(e.p === session.you ? 'win' : 'out'); break;
-    case 'log': { const li = document.createElement('li'); li.innerHTML = `<b>${esc(s.players[e.p].name)}</b> ${esc(e.text)}`; const log = $('.log'); log.prepend(li); while (log.children.length > 40) log.lastChild.remove(); break; }
+    case 'log': { const li = document.createElement('li'); li.innerHTML = `<b>${esc(s.players[e.p].name)}</b> ${esc(e.text)}`; const log = $('.log'); log.prepend(li); while (log.children.length > 30) log.lastChild.remove(); break; }
   }
+}
+function count(p, n) {
+  const row = $(`.person[data-p="${p}"]`); if (!row) return; const el = $('.num', row); const from = shown.players[p].cash; const to = from + n; shown.players[p].cash = to; const at = performance.now();
+  const f = document.createElement('span'); f.className = `float ${n < 0 ? 'minus' : ''}`; f.textContent = (n > 0 ? '+' : '') + n; row.append(f); setTimeout(() => f.remove(), 1300);
+  const tick = () => { const t = document.hidden ? 1 : Math.min(1, (performance.now() - at) / 450); el.textContent = Math.round(from + (to - from) * t); if (t < 1 && el.isConnected) requestAnimationFrame(tick); }; tick();
+}
+// Aynı ödemenin iki ucu tek hareket olarak oynatılır
+function pair(ev) {
+  const out = [];
+  for (const e of ev) { const last = out.at(-1); if (e.t === 'cash' && last?.t === 'cash' && e.n > 0 && (last.group ?? [last])[0].n < 0) last.group = [...(last.group ?? [{ ...last }]), e]; else out.push({ ...e }); }
+  return out;
 }
 
 setInterval(() => {
@@ -317,6 +290,13 @@ setInterval(() => {
   const left = Math.max(0, Math.round((room.deadline - room.now - (performance.now() - room.at)) / 1000));
   if (left <= 30) el.textContent = `${left} saniye kaldı`;
 }, 500);
+
+await Promise.all(['800 40px Sofia', '600 20px Sofia', '400 40px Bowlby'].map((f) => document.fonts.load(f, 'Gelgit ığşçöü'))).catch(() => {});
+try { world = createWorld($('#sahne')); } catch (e) { console.error(e); app.innerHTML = '<div class="box nogl"><h2>3B görüntü açılamadı</h2><p>Gelgit, WebGL destekleyen güncel bir tarayıcı ister. Tarayıcı ayarlarından donanım hızlandırmayı açıp tekrar dene.</p></div>'; throw e; }
+world.portraits.forEach((c, i) => { faces[i] = c.toDataURL(); }); shellPic = world.props.shell.toDataURL(); bottlePic = world.props.bottle.toDataURL();
+world.onPick = (i) => { if (shown && !sheet.open) tileSheet(i); };
+world.onRebuild = () => { if (shown && $('.game')) world.sync(TILES.map((_, i) => lot(shown, i)), shown); };
+world.onResize = () => world.setRect(stage(document.body.dataset.mode));
 
 home();
 const back = new URLSearchParams(location.search).get('oda')?.toUpperCase();
