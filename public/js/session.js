@@ -1,10 +1,10 @@
 // Oyunun nereden yürüdüğünü arayüzden gizler: bu cihazda ya da online odada.
 // Her oturum: { state, you, send(action), leave() }, yeni olaylar onBatch(ev, state) ile gelir.
-import { newGame, apply } from './engine.js';
+import { newGame, apply, VERSION } from './engine.js';
 import { botMove } from './bot.js';
 
-const LOCAL = 'gelgit.yerel';
-export const savedLocal = () => { try { return JSON.parse(localStorage.getItem(LOCAL)); } catch { return null; } };
+const LOCAL = 'gelgit.yerel2';
+export const savedLocal = () => { try { const s = JSON.parse(localStorage.getItem(LOCAL)); return s?.v === VERSION ? s : null; } catch { return null; } };
 
 export function localSession({ seats, limit, resume, onBatch }) {
   const real = resume ?? newGame({ seats, limit });
@@ -19,7 +19,7 @@ export function localSession({ seats, limit, resume, onBatch }) {
       session.kick();
     },
     kick() {
-      if (!dead && real.phase !== 'over' && real.players[real.turn].bot) setTimeout(() => !dead && session.send(botMove(real)), 350);
+      if (!dead && real.phase !== 'over' && real.players[real.turn].bot) setTimeout(() => !dead && session.send(botMove(real)), 200);
     },
     leave() { dead = true; localStorage.removeItem(LOCAL); },
   };
@@ -35,7 +35,7 @@ export async function call(body) {
   return j;
 }
 
-const seatKey = (code) => `gelgit.oda.${code}`;
+const seatKey = (code) => `gelgit.oda2.${code}`;
 export const savedToken = (code) => localStorage.getItem(seatKey(code));
 
 export function onlineSession({ first, onRoom, onBatch, onError }) {

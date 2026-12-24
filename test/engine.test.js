@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { newGame, apply, rent, netWorth, partnerCost, nextDock } from '../public/js/engine.js';
+import { newGame, apply, rent, netWorth, nextDock, buildable } from '../public/js/engine.js';
 import { botMove } from '../public/js/bot.js';
 import { TILES, RULES as R } from '../public/js/data.js';
 
@@ -28,8 +28,8 @@ test('bot oyunları her kişi sayısında kurallara uygun biter', () => {
     assert.equal(ko, 300);
   }
   let early = 0; const w = [0, 0, 0, 0];
-  for (let i = 0; i < 300; i++) { const s = play(4, i * 31 + 5, 20); early += s.players.some((x) => x.out); w[s.winner]++; }
-  stats.push({ n: '4, 20 tur', wins: w.join('/'), ortTur: `%${Math.round(early / 3)} iflaslı` });
+  for (let i = 0; i < 300; i++) { const s = play(4, i * 31 + 5, 15); early += s.players.some((x) => x.out); w[s.winner]++; }
+  stats.push({ n: '4, 15 tur', wins: w.join('/'), ortTur: `%${Math.round(early / 3)} iflaslı` });
   console.table(stats);
 });
 
@@ -41,41 +41,30 @@ test('aynı tohum aynı oyunu verir, durum JSON olarak taşınabilir', () => {
   assert.deepEqual(s, copy);
 });
 
-test('gelgit, mahalle birliği ve ortaklık kirayı etkiler', () => {
-  const s = newGame({ seats: seats(3), seed: 1 });
-  s.land[1].owner = 1;
-  assert.ok(rent(s, 1, 'high') > rent(s, 1, 'low'));
-  const alone = rent(s, 1);
-  s.land[2].owner = 1; s.land[4].owner = 1;
-  assert.ok(rent(s, 1) > alone);
-  s.land[1].partner = 2;
-  s.phase = 'steer'; s.dice = [1, 1]; s.players[0].pos = 29; s.players[0].compass = 0;
-  const before = s.players.map((x) => x.cash); const due = rent(s, 1);
-  apply(s, { type: 'steer', delta: 0 });
-  assert.equal(s.players[0].cash, before[0] + R.lapBonus - due);
-  assert.equal(s.players[1].cash + s.players[2].cash, before[1] + before[2] + due);
-  assert.ok(s.players[2].cash > before[2]);
+const at = (o) => { const s = newGame({ seats: seats(3), seed: 1 }); Object.assign(s, o); return s; };
+
+test('gelgit, mahalle birliği ve son turlar kirayı etkiler', () => {
+  const s = at({}); s.land[1].owner = 1;
+  assert.ok(rent(s, 1, 'high') > rent(s, 1, 'low')); assert.ok(rent(s, 5, 'low') > rent(s, 5, 'high'));
+  const alone = rent(s, 1); s.land[2].owner = 1; s.land[3].owner = 1; assert.ok(rent(s, 1) > alone);
+  const early = rent(s, 1); s.round = 14; assert.ok(rent(s, 1) > early);
+});
+
+test('kat hakkı: kendi arsan ya da Fener geçişi', () => {
+  const s = at({}); s.land[1].owner = 0; s.land[2].owner = 0; s.players[0].pos = 1;
+  assert.deepEqual(buildable(s), [1]); s.permit = true; assert.deepEqual(buildable(s), [1, 2]);
+  s.phase = 'build'; apply(s, { type: 'build', i: 2 }); assert.equal(s.land[2].level, 1); assert.equal(s.turn, 1); assert.equal(s.permit, false);
 });
 
 test('ödeyemeyen satar, satacak şeyi yoksa batar', () => {
-  const s = newGame({ seats: seats(2), seed: 1 });
-  s.land[29] = { owner: 1, partner: null, level: 3 }; s.land[21].owner = 0; s.land[22].owner = 0; s.land[24].owner = 0;
-  s.players[0].pos = 27; s.players[0].cash = 400; s.tide = 'high'; s.phase = 'steer'; s.dice = [1, 1];
-  apply(s, { type: 'steer' });
-  assert.equal(s.phase, 'debt');
-  while (s.phase === 'debt') apply(s, botMove(s));
-  assert.equal(s.phase, 'end');
-  const z = newGame({ seats: seats(2), seed: 1 });
-  z.land[29] = { owner: 1, partner: null, level: 3 };
-  z.players[0].pos = 27; z.players[0].cash = 10; z.phase = 'steer'; z.dice = [1, 1];
-  apply(z, { type: 'steer' });
-  assert.equal(z.phase, 'over'); assert.equal(z.winner, 1);
+  const s = at({ phase: 'debt', pending: { to: 1, total: 200 } }); s.players[0].cash = 20; s.land[17].owner = 0; s.land[18].owner = 0;
+  const before = s.players[1].cash; while (s.phase === 'debt') apply(s, botMove(s));
+  assert.equal(s.players[1].cash, before + 200); assert.ok(s.players[0].cash >= 0); assert.equal(s.turn, 1);
+  let broke = 0; for (let seed = 1; seed < 40; seed++) { const z = newGame({ seats: seats(2), seed }); z.land.forEach((l) => l && Object.assign(l, { owner: 1, level: 3 })); z.players[0].cash = 1; apply(z, { type: 'roll' }); if (z.phase === 'over') { broke++; assert.equal(z.winner, 1); } }
+  assert.ok(broke > 20);
 });
 
 test('sırası olmayan hamle reddedilir', () => {
-  const s = newGame({ seats: seats(2), seed: 1 });
-  assert.throws(() => apply(s, { type: 'buy' }));
-  assert.throws(() => apply(s, { type: 'build', i: 1 }));
-  assert.equal(nextDock(25), 5); assert.equal(TILES.length, 30);
-  assert.equal(netWorth(s, 0), R.startCash); assert.ok(partnerCost(s, 1) > 0);
+  const s = at({}); assert.throws(() => apply(s, { type: 'buy' })); assert.throws(() => apply(s, { type: 'pass' })); assert.throws(() => apply(s, { type: 'build', i: 1 }));
+  assert.equal(nextDock(19), 8); assert.equal(TILES.length, 24); assert.equal(netWorth(s, 0), R.startCash);
 });

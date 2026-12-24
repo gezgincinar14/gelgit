@@ -1,5 +1,5 @@
 import { TILES, DISTRICTS, TERRAIN, LEVELS, CARDS, CHARACTERS, RULES as R } from './data.js';
-import { rent, buildCost, canBuild, ownedBy, partnerCost, sellValue, netWorth, hasUnion, nextDock, moon } from './engine.js';
+import { rent, buildCost, buildable, ownedBy, sellValue, netWorth, hasUnion, moon } from './engine.js';
 import { createWorld } from './world.js';
 import { play, isMuted, toggleMute, ambience } from './audio.js';
 import { localSession, onlineSession, savedLocal, savedToken, call } from './session.js';
@@ -9,13 +9,11 @@ const app = $('#app'); const sheet = $('#sheet');
 const esc = (t) => String(t).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const num = (n) => `<span class="num">${n}</span>`;
-const N = TILES.length;
-let world; const faces = []; let shellPic = ''; let bottlePic = '';
+let world; const faces = []; let bottlePic = '';
 const pic = (c) => `<span class="avatar" style="--c:${CHARACTERS[c].color}"><img src="${faces[c]}" alt=""></span>`;
 const small = () => matchMedia('(max-width:860px),(max-aspect-ratio:1/1)').matches;
-const HERO = (text) => `<section class="hero"><h1>Gelgit</h1><p>${text}</p></section>`;
 
-let session = null; let shown = null; let queue = []; let playing = false; let busy = false; let tall = false;
+let session = null; let shown = null; let queue = []; let playing = false; let busy = false; let said = '';
 const me = { name: localStorage.getItem('gelgit.ad') || '', char: Number(localStorage.getItem('gelgit.karakter')) || 0 };
 
 let toastTimer;
@@ -28,50 +26,51 @@ const guard = (fn) => async () => { try { await fn(); } catch (e) { toast(e.mess
 const on = (q, fn, el = app) => el.querySelectorAll(q).forEach((b) => b.addEventListener('click', () => guard(() => fn(b))()));
 
 // ---------- giriş ve lobi ----------
+const linkCode = () => (new URLSearchParams(location.search).get('oda') || '').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 4);
 function home() {
-  session = null; shown = null; queue = []; world.setMode('home', stage('home'));
-  const code = new URLSearchParams(location.search).get('oda')?.toUpperCase().slice(0, 5) || '';
-  const saved = savedLocal();
-  app.innerHTML = `<div class="home">${HERO('Zar at, adacık al, suyun yükseldiği anı kolla.')}
-    <section class="box"><div><label for="ad">Adın</label><input id="ad" type="text" maxlength="14" autocomplete="nickname" value="${esc(me.name)}" placeholder="Kaptan"></div>
-    <div><span class="lab">Karakterin</span><div class="chars">${CHARACTERS.map((c, i) => `<button data-char="${i}" aria-pressed="${i === me.char}">${pic(i)}${c.kind}</button>`).join('')}</div></div>
-    ${code ? `<button class="main" id="gir">${esc(code)} odasına katıl</button>` : '<button class="main" id="kur">Arkadaşlarla oda kur</button>'}
-    ${code ? '<button id="kur">Yeni oda kur</button>' : `<div class="row"><input class="grow" style="width:0" id="kod" type="text" maxlength="5" placeholder="Oda kodu" aria-label="Oda kodu" autocapitalize="characters"><button id="gir">Katıl</button></div>`}
-    <hr><div class="row"><button class="grow" id="bot">Botlarla oyna</button>${saved ? '<button class="grow" id="devam">Devam et</button>' : ''}<button id="kural">Nasıl oynanır?</button></div></section></div>`;
+  session = null; shown = null; queue = []; world.setMode('home', stage('home')); const saved = savedLocal();
+  app.innerHTML = `<div class="home"><h1>Gelgit</h1>
+    <section class="plate"><div class="me"><div class="chars">${CHARACTERS.map((c, i) => `<button data-char="${i}" aria-pressed="${i === me.char}">${pic(i)}${c.kind}</button>`).join('')}</div>
+      <input id="ad" type="text" maxlength="14" autocomplete="nickname" value="${esc(me.name)}" placeholder="Adını yaz" aria-label="Adın"></div>
+    <form class="join"><label for="kod" style="margin:0">Arkadaşının oda kodu</label><div class="cells">${'<span></span>'.repeat(4)}<input id="kod" type="text" maxlength="4" value="${linkCode()}" autocomplete="off" autocapitalize="characters" spellcheck="false"></div><button class="main" id="gir">Odaya katıl</button></form>
+    <div class="row"><button class="grow" id="kur">Oda kur</button><button class="grow" id="bot">Botlarla oyna</button></div>
+    ${saved ? '<button id="devam">Yarım kalan oyuna dön</button>' : ''}</section></div>`;
   const remember = () => {
-    me.name = $('#ad').value.trim() || 'Kaptan';
-    localStorage.setItem('gelgit.ad', me.name); localStorage.setItem('gelgit.karakter', me.char);
+    me.name = $('#ad').value.trim() || CHARACTERS[me.char].name;
+    localStorage.setItem('gelgit.ad', $('#ad').value.trim()); localStorage.setItem('gelgit.karakter', me.char);
   };
+  const kod = $('#kod'); const cells = app.querySelectorAll('.cells span');
+  const paint = () => { kod.value = kod.value.toUpperCase().replace(/[^A-Z]/g, ''); cells.forEach((c, i) => { c.textContent = kod.value[i] || ''; c.className = i === Math.min(3, kod.value.length) ? 'at' : ''; }); };
+  kod.addEventListener('input', paint); paint();
   on('[data-char]', (b) => {
     me.char = Number(b.dataset.char);
     app.querySelectorAll('[data-char]').forEach((x) => x.setAttribute('aria-pressed', x === b));
   });
-  on('#kur', async () => { remember(); enter(await call({ op: 'create', ...me })); });
-  on('#gir', async () => {
-    remember();
-    const c = (code || $('#kod').value).trim().toUpperCase();
-    if (c.length !== 5) throw new Error('Oda kodu beş harflidir.');
-    enter(await call({ op: 'join', code: c, ...me, token: savedToken(c) || undefined }));
+  $('.join').addEventListener('submit', (e) => {
+    e.preventDefault(); const c = kod.value;
+    guard(async () => {
+      if (c.length !== 4) { kod.focus(); throw new Error('Oda kodu dört harflidir. Kodu odayı kuran arkadaşından al.'); }
+      remember(); enter(await call({ op: 'join', code: c, ...me, token: savedToken(c) || undefined }));
+    })();
   });
+  on('#kur', async () => { remember(); enter(await call({ op: 'create', ...me })); });
   on('#bot', () => { remember(); botSetup(); });
   on('#devam', () => startLocal({ resume: saved }));
-  on('#kural', rules);
 }
 
 // Sahnenin arayüzden boş kalan alanı
 function stage(mode) {
   const w = innerWidth; const h = innerHeight; const s = small(); document.body.dataset.mode = mode;
-  if (mode === 'home') return s ? { x: 0, y: 0, w, h: h * 0.42 } : { x: 0, y: 0, w: w * 0.6, h };
-  if (!s) return { x: 246, y: 26, w: w - 262, h: h - 158 };
-  const top = $('.side')?.offsetHeight || 150; return { x: 4, y: top + 6, w: w - 8, h: h - top - 214 };
+  if (mode === 'home') return s ? { x: 0, y: 0, w, h: h * 0.44 } : { x: w * 0.36, y: 0, w: w * 0.64, h };
+  const top = ($('.bar')?.offsetHeight || 60) + (s ? 14 : 22); const foot = s ? 196 : 128; return { x: s ? 2 : 20, y: top, w: w - (s ? 4 : 40), h: h - top - foot };
 }
 
 function botSetup() {
-  let count = 3; let limit = 25;
+  let count = 3; let limit = 15;
   const seg = (id, list, cur) => `<div class="seg">${list.map(([v, t]) => `<button data-${id}="${v}" aria-pressed="${v === cur}">${t}</button>`).join('')}</div>`;
   const draw = () => {
-    sheet.innerHTML = `<h2>Botlarla oyna</h2><div><b>Rakip sayısı</b>${seg('n', [[1, '1'], [2, '2'], [3, '3']], count)}</div><div><b>Oyun süresi</b>${seg('l', LIMITS, limit)}</div>
-      <div class="row"><button class="main grow" id="basla">Başla</button><button id="kapat">Vazgeç</button></div>`;
+    sheet.innerHTML = `<h2>Botlarla oyna</h2><div><span class="lab">Rakip sayısı</span>${seg('n', [[1, '1'], [2, '2'], [3, '3']], count)}</div><div><span class="lab">Oyun süresi</span>${seg('l', LIMITS, limit)}</div>
+      <div class="row"><button class="main grow" id="basla">Oyunu başlat</button><button id="kapat">Vazgeç</button></div>`;
     on('[data-n]', (b) => { count = +b.dataset.n; draw(); }, sheet); on('[data-l]', (b) => { limit = +b.dataset.l; draw(); }, sheet);
     on('#kapat', () => sheet.close(), sheet);
     on('#basla', () => {
@@ -82,7 +81,7 @@ function botSetup() {
   };
   draw(); sheet.showModal();
 }
-const LIMITS = [[15, '15 tur'], [25, '25 tur'], [0, 'Sonuna kadar']];
+const LIMITS = [[10, '10 tur'], [15, '15 tur'], [0, 'Süresiz']];
 
 function startLocal(opts) {
   session = localSession({ ...opts, onBatch: push });
@@ -110,56 +109,65 @@ async function exit() {
 function lobby(room) {
   if (document.body.dataset.mode !== 'home') world.setMode('home', stage('home'));
   const host = room.you === 0; const link = `${location.origin}/?oda=${room.code}`;
-  app.innerHTML = `<div class="home">${HERO('Linki arkadaşlarına gönder, katılanlar masaya otursun.')}
-    <section class="box"><div class="row"><div class="grow"><span class="lab">Oda kodu</span><div class="code">${esc(room.code)}</div></div><button id="link">Linki kopyala</button></div>
-    <div class="seats">${room.seats.map((x, i) => `<div class="seat">${pic(x.char)}<b>${esc(x.name)}</b><small>${x.bot ? 'bot' : i === 0 ? 'kurucu' : ''}${i === room.you ? ' (sen)' : ''}</small>${host && i ? `<button class="plain" data-out="${i}">Çıkar</button>` : ''}</div>`).join('')}
-    ${room.seats.length < 4 ? `<div class="seat empty"><b>Boş yer</b>${host ? '<button id="ekle">Bot ekle</button>' : ''}</div>` : ''}</div>
-    <div><span class="lab">Oyun süresi</span><div class="seg">${LIMITS.map(([v, t]) => `<button data-l="${v}" ${host ? '' : 'disabled'} aria-pressed="${v === room.limit}">${t}</button>`).join('')}</div></div>
-    ${host ? `<button class="main" id="basla" ${room.seats.length < 2 ? 'disabled' : ''}>Oyunu başlat</button>` : '<p>Odayı kuran oyunu başlatınca tahta açılır.</p>'}
-    <div class="row"><button class="grow" id="kural">Nasıl oynanır?</button><button class="grow" id="cik">Odadan çık</button></div></section></div>`;
-  on('#link', async () => { try { await navigator.clipboard.writeText(link); toast('Link kopyalandı.'); } catch { prompt('Linki kopyala:', link); } });
+  app.innerHTML = `<div class="home lobby"><h1>Gelgit</h1><section class="plate"><div><span class="lab">Arkadaşların bu kodu yazarak katılır</span><div class="code" aria-label="Oda kodu ${room.code}">${[...room.code].map((c) => `<span>${c}</span>`).join('')}</div></div>
+    <button id="paylas">Kodu paylaş</button>
+    <div class="seats">${room.seats.map((x, i) => `<div class="seat">${pic(x.char)}<b>${esc(x.name)}${i === room.you ? ' (sen)' : ''}</b>${x.bot ? '<small>bot</small>' : ''}${host && i ? `<button class="plain" data-out="${i}">Çıkar</button>` : ''}</div>`).join('')}
+    ${room.seats.length < 4 ? `<div class="seat empty"><b>${4 - room.seats.length} boş yer</b>${host ? '<button class="plain" id="ekle">Bot ekle</button>' : ''}</div>` : ''}</div>
+    ${host ? `<div class="seg" role="group" aria-label="Oyun süresi">${LIMITS.map(([v, t]) => `<button data-l="${v}" aria-pressed="${v === room.limit}">${t}</button>`).join('')}</div><button class="main" id="basla" ${room.seats.length < 2 ? 'disabled' : ''}>${room.seats.length < 2 ? 'En az iki oyuncu gerekli' : 'Oyunu başlat'}</button>` : '<p>Odayı kuran oyunu başlatınca masa açılır.</p>'}
+    <button class="plain" id="cik">Odadan çık</button></section></div>`;
+  on('#paylas', async () => {
+    const text = `Gelgit oda kodu: ${room.code}`;
+    if (navigator.share) { try { await navigator.share({ title: 'Gelgit', text, url: link }); return; } catch (e) { if (e.name === 'AbortError') return; } }
+    try { await navigator.clipboard.writeText(`${text}\n${link}`); toast('Kod ve bağlantı kopyalandı.'); } catch { toast(`Kopyalanamadı. Kodu elle gönder: ${room.code}`); }
+  });
   on('#ekle', () => session.setup({ add: true })); on('[data-out]', (b) => session.setup({ remove: +b.dataset.out }));
-  on('[data-l]', (b) => session.setup({ limit: +b.dataset.l })); on('#basla', () => session.setup({ start: true }));
-  on('#kural', rules); on('#cik', exit);
+  on('[data-l]', (b) => session.setup({ limit: +b.dataset.l })); on('#basla', () => session.setup({ start: true })); on('#cik', exit);
 }
 
-function rules() {
-  sheet.innerHTML = `<h2>Nasıl oynanır?</h2><ul>
-    <li>Zar at, zincirdeki adacıklarda ilerle. Boş arsaya gelirsen satın alabilirsin.</li>
-    <li><b>Gelgit:</b> Su ${R.tideRounds} turda bir yön değiştirir. Kabarınca kıyı mahalleleri, çekilince tepe mahalleleri daha çok kira getirir.</li>
-    <li><b>Pusula:</b> Bir pusula harcayıp zarı bir eksik ya da bir fazla oynayabilirsin. Fener’den geçince ve çift atınca kazanırsın, en çok ${R.compassMax} tane taşırsın.</li>
-    <li><b>Ortaklık:</b> Rakibin arsasında kirayı ödedikten sonra ortak olabilirsin. O arsanın kirasının yüzde ${R.partnerShare * 100} payı artık senindir.</li>
-    <li>Her tur kendi arsalarından birine bir kat çıkabilirsin. Mahallenin üç arsası da seninse kira bir buçuk katına çıkar.</li>
-    <li>İskeleden ${R.ferryFee} karşılığı sonraki iskeleye geçilir. Girdap geri sürükler, Gece Pazarı o tur inşaatı yarı fiyatına indirir, Dalgıç’ta üç midyeden birini açarsın, Kantar nakdinin onda birini alır.</li>
-    <li>Fener’den her geçişte ${R.lapBonus} kazanırsın. ${R.moonFrom}. turdan sonra dolunay kiraları her tur yükseltir.</li>
-    <li>Online odada her hamle için 75 saniyen var. Süre dolarsa o turu senin yerine bot tamamlar.</li>
-    <li>Ödeyemeyen arsa satar, satacak şeyi kalmayan batar. Tur sınırı dolarsa en varlıklı oyuncu kazanır.</li></ul>
-    <button class="main" id="kapat">Anladım</button>`;
-  on('#kapat', () => sheet.close(), sheet); sheet.showModal();
+function menu() {
+  sheet.innerHTML = `<div class="row"><button class="grow" id="ses">${isMuted() ? 'Sesi aç' : 'Sesi kapat'}</button><button class="grow" id="cik">Oyundan çık</button></div><h2>Nasıl oynanır?</h2><dl>
+    <div><dt>Zar at, arsa al</dt><dd>Boş arsaya gelirsen satın alabilirsin. Başkasının arsasına gelirsen kira ödersin.</dd></div>
+    <div><dt>Kat çık</dt><dd>Kendi arsana gelince oraya, Fener’den geçince istediğin arsana bir kat çıkarsın. Her kat kirayı artırır.</dd></div>
+    <div><dt>Suyu kolla</dt><dd>Su ${R.tideRounds} turda bir yön değiştirir. Yüksekken kıyı, alçakken tepe arsaları 1,5 kat kira alır.</dd></div>
+    <div><dt>Kazan</dt><dd>Parası ve arsası biten elenir. Turlar dolunca en varlıklı oyuncu kazanır.</dd></div></dl>
+    <p>Bir mahallenin üç arsası da seninse kirası 1,5 katına çıkar. ${R.moonFrom}. turdan sonra bütün kiralar yükselir.${session?.online ? ' Hamle süren 60 saniye, dolarsa senin yerine bot oynar.' : ''}</p>
+    <button class="main" id="kapat">Oyuna dön</button>`;
+  on('#kapat', () => sheet.close(), sheet);
+  on('#ses', (b) => { toggleMute(); b.textContent = isMuted() ? 'Sesi aç' : 'Sesi kapat'; }, sheet);
+  on('#cik', () => {
+    sheet.innerHTML = `<h2>Oyundan çıkılsın mı?</h2><p>${session.online ? 'Yerini bir bot alır ve geri dönemezsin.' : 'Bu oyun silinir.'}</p><button class="main" id="kal">Oyunda kal</button><button id="evet">Oyundan çık</button>`;
+    on('#kal', () => sheet.close(), sheet); on('#evet', () => { sheet.close(); return exit(); }, sheet);
+  }, sheet);
+  if (!sheet.open) sheet.showModal();
 }
+
+// İlk oyunda her kararı bir kez, karşına çıktığı anda anlatır
+const TIPS = {
+  roll: 'Zar at ve ilerle. Boş arsalar alır, rakiplerinden kira toplarsın.',
+  buy: 'Bu arsa boş. Alırsan buraya gelen herkes sana kira öder.',
+  build: 'Kat çıkmak kirayı artırır. Kendi arsana gelince ya da Fener’den geçince yapabilirsin.',
+  debt: 'Paran yetmedi. Arsa satarak ödeyebilirsin.',
+};
+const learned = new Set((localStorage.getItem('gelgit.rehber') || '').split(','));
+const tip = (k) => (TIPS[k] && !learned.has(k) ? `<p class="tip">${TIPS[k]}</p>` : '');
+const learn = (k) => { learned.add(k); localStorage.setItem('gelgit.rehber', [...learned].filter(Boolean).join(',')); };
 
 // ---------- masa ----------
 function table() {
-  app.innerHTML = `<div class="game"><aside class="side"><div class="top"><b>Gelgit</b><button class="plain" id="ses"></button><button class="plain" id="kural">Kurallar</button><button class="plain" id="cik">Çık</button></div>
-    <div class="people"></div><div class="tide"></div><ul class="log"></ul></aside><section class="panel" aria-live="polite"></section></div>`;
-  const label = () => { $('#ses').textContent = isMuted() ? 'Ses kapalı' : 'Ses açık'; }; label();
-  on('#ses', () => { toggleMute(); label(); }); on('#kural', rules);
-  on('#cik', () => {
-    sheet.innerHTML = `<h2>Oyundan çıkılsın mı?</h2><p>${session.online ? 'Yerini bir bot alır ve geri dönemezsin.' : 'Bu oyun silinir.'}</p><div class="row"><button class="grow" id="evet">Çık</button><button class="main grow" id="kapat">Oyunda kal</button></div>`;
-    on('#kapat', () => sheet.close(), sheet); on('#evet', () => { sheet.close(); return exit(); }, sheet); sheet.showModal();
-  });
+  said = ''; app.innerHTML = '<div class="game"><div class="bar"><div class="people"></div><div class="tide"></div><button id="menu">Menü</button></div><section class="panel" aria-live="polite"></section></div>';
+  on('#menu', menu);
   hud(); world.setMode('game', stage('game')); world.setPlayers(shown.players.map((p) => ({ char: p.char, pos: p.pos }))); world.sync(TILES.map((_, i) => lot(shown, i)), shown); world.settle(); ambience();
 }
 const lot = (s, i) => {
   const l = s.land[i]; if (!l) return null; const char = (p) => (p === null ? null : s.players[p].char);
-  return { owner: char(l.owner), partner: char(l.partner), level: l.level, union: l.owner !== null && hasUnion(s, i), price: l.owner === null ? TILES[i].price : rent(s, i) };
+  return { owner: char(l.owner), level: l.level, union: l.owner !== null && hasUnion(s, i), price: l.owner === null ? TILES[i].price : rent(s, i) };
 };
 
 function hud() {
-  const s = shown; const left = R.tideRounds - ((s.round - 1) % R.tideRounds); const high = s.tide === 'high'; const glow = moon(s);
+  const s = shown; const high = s.tide === 'high';
   $('.tide').className = `tide ${high ? 'high' : ''}`;
-  $('.tide').innerHTML = `<i aria-hidden="true"></i><div><b>${high ? 'Su kabardı' : 'Su çekildi'}</b><span>${high ? 'Kıyı' : 'Tepe'} kiraları yüksek, ${left} tur sonra döner. Tur ${s.round}${s.limit ? `/${s.limit}` : ''}.${glow > 1 ? ` Dolunay: ${glow.toFixed(1).replace('.', ',')} kat kira.` : ''}</span></div>`;
-  $('.people').innerHTML = s.players.map((p, i) => `<div class="person ${i === s.turn && s.phase !== 'over' ? 'now' : ''} ${p.out ? 'out' : ''}" data-p="${i}" style="--c:${CHARACTERS[p.char].color}">${pic(p.char)}<div><b>${esc(p.name)}${i === session.you ? ' (sen)' : ''}</b><small>${p.out ? 'battı' : `${ownedBy(s, i).length} arsa, ${p.compass} pusula`}</small></div>${num(p.cash)}</div>`).join('');
+  $('.tide').innerHTML = `<i aria-hidden="true"></i><div><b>${high ? 'Kıyılar pahalı' : 'Tepeler pahalı'}</b>${s.limit ? `Tur ${s.round}/${s.limit}` : `Tur ${s.round}`}${moon(s) > 1 ? `, kiralar ${moon(s).toFixed(1).replace('.', ',')} kat` : ''}</div>`;
+  $('.people').innerHTML = s.players.map((p, i) => `<div class="person ${i === s.turn && s.phase !== 'over' ? 'now' : ''} ${p.out ? 'out' : ''}" data-p="${i}" style="--c:${CHARACTERS[p.char].color}">${pic(p.char)}<div><b>${i === session.you ? 'Sen' : esc(p.name)}</b><span class="num">${p.out ? 'Elendi' : p.cash}</span></div></div>`).join('');
 }
 function render() {
   if (!$('.game')) return;
@@ -167,43 +175,35 @@ function render() {
 }
 
 const mine = () => shown.turn === session.you && shown.phase !== 'over';
-const diceRow = () => (shown.dice ? `<div class="dice">${shown.dice.map((n) => `<span>${n}</span>`).join('')}</div>` : '');
 const chips = (list, attr, label) => `<div class="chips">${list.map((i) => `<button data-${attr}="${i}" style="--c:${DISTRICTS[TILES[i].d].color}">${label(i)}</button>`).join('')}</div>`;
 
 function panel() {
   const el = $('.panel'); const s = shown; const p = s.players[s.turn]; const t = TILES[p.pos]; const l = s.land[p.pos];
-  world.mark([]); if (s.dice && s.phase !== 'roll') world.showDice(s.dice); else world.hideDice();
-  world.focus(!['roll', 'steer', 'over', 'debt'].includes(s.phase) ? s.turn : null);
+  const picks = mine() && s.phase === 'build' ? buildable(s) : []; world.mark(picks);
+  if (s.dice && s.phase !== 'roll') world.showDice(s.dice); else world.hideDice();
+  world.focus(['buy', 'build'].includes(s.phase) && picks.length < 2 ? s.turn : null);
   if (s.phase === 'over') {
     const order = s.players.map((_, i) => i).sort((x, y) => (y === s.winner) - (x === s.winner) || netWorth(s, y) - netWorth(s, x));
-    el.innerHTML = `<h2>${s.winner === session.you ? 'Takımada senin!' : `${esc(s.players[s.winner].name)} kazandı`}</h2><div class="score">${order.map((i) => `<div class="row">${pic(s.players[i].char)}<b class="grow">${esc(s.players[i].name)}</b>${num(netWorth(s, i))}</div>`).join('')}</div><button class="main" id="yeni">Ana sayfaya dön</button>`;
+    el.innerHTML = `<h2>${s.winner === session.you ? 'Kazandın!' : `${esc(s.players[s.winner].name)} kazandı`}</h2><div class="score">${order.map((i) => `<div class="row">${pic(s.players[i].char)}<b class="grow">${esc(s.players[i].name)}</b>${num(netWorth(s, i))}</div>`).join('')}</div><button class="main" id="yeni">Yeni oyun</button>`;
     on('#yeni', exit); return;
   }
   if (!mine()) {
-    const doing = { roll: 'zar atacak', steer: 'rotasını seçiyor', buy: `${t.name} için düşünüyor`, partner: 'ortaklığı tartıyor', ferry: 'vapura bakıyor', diver: 'midye seçiyor', debt: 'borcu için arsa satıyor', end: 'turunu bitiriyor' }[s.phase];
-    el.innerHTML = `${diceRow()}<div class="who">${pic(p.char)}<div><h2>${esc(p.name)}</h2><p>${doing}</p></div></div>`; return;
+    el.innerHTML = `<div class="who">${pic(p.char)}<div><h2>${esc(p.name)} oynuyor</h2><p>${said || '&nbsp;'}</p></div></div>`; return;
   }
-  const buildable = ownedBy(s, s.turn).filter((i) => canBuild(s, i));
-  const build = buildable.length ? `<p>${s.discount ? 'Yarı fiyatına kat çık:' : 'Bu tur bir kat çıkabilirsin:'}</p>${chips(buildable, 'build', (i) => `${TILES[i].name}: ${LEVELS[s.land[i].level + 1]} ${num(buildCost(s, i))}`)}` : '';
-  const ask = (title, text, yes, type) => `${diceRow()}<h2>${title}</h2><p>${text}</p><div class="acts"><button class="main" data-do="${type}">${yes}</button><button data-do="pass">Geç</button></div>`;
+  const ask = (title, text, acts, kind = '') => `<div class="ask ${kind}"><h2>${title}</h2>${text ? `<p>${text}</p>` : ''}</div>${acts}`;
   let html = '';
-  if (s.phase === 'roll') html = `<h2>Sıra sende</h2><button class="main" data-do="roll">Zar at</button>${build}`;
-  if (s.phase === 'steer') {
-    const sum = s.dice[0] + s.dice[1]; const to = (d) => (p.pos + sum + d) % N;
-    world.mark([-1, 0, 1].map(to));
-    html = `${diceRow()}<h2>${sum} attın</h2><p class="hint">Pusula harcarsan bir eksik ya da bir fazla gidersin. ${p.compass} pusulan var.</p><button class="main" data-steer="0">${TILES[to(0)].name}, ${sum} adım</button>
-      <div class="acts"><button data-steer="-1">${TILES[to(-1)].name}, ${sum - 1}</button><button data-steer="1">${TILES[to(1)].name}, ${sum + 1}</button></div>`;
+  if (s.phase === 'roll') html = ask('Sıra sende', said, '<button class="main" data-do="roll">Zar at</button>');
+  if (s.phase === 'buy') html = ask(t.name, `Kirası şimdi ${num(rent(s, p.pos))}, su dönünce ${num(rent(s, p.pos, s.tide === 'high' ? 'low' : 'high'))}.`, `<div class="acts"><button class="main" data-do="buy">${t.price} öde, satın al</button><button data-do="pass">Alma</button></div>`);
+  if (s.phase === 'build') {
+    const i = picks[0];
+    html = picks.length === 1 ? ask(`${TILES[i].name}: ${LEVELS[s.land[i].level + 1]}`, `Kirası ${num(rent(s, i))} yerine ${num(rent(s, i, s.tide, s.land[i].level + 1))} olur.`, `<div class="acts"><button class="main" data-build="${i}">${buildCost(i)} öde, kat çık</button><button data-do="pass">Çıkma</button></div>`)
+      : ask('Hangi arsana kat çıkacaksın?', '', `<button data-do="pass">Çıkma</button>${chips(picks, 'build', (k) => `${TILES[k].name} ${num(buildCost(k))}`)}`, 'pick');
   }
-  if (s.phase === 'buy') html = ask(t.name, `${DISTRICTS[t.d].name}. Kabaran suda ${rent(s, p.pos, 'high')}, çekilen suda ${rent(s, p.pos, 'low')} kira getirir.`, `Satın al ${num(t.price)}`, 'buy');
-  if (s.phase === 'partner') html = ask('Ortak ol', `${esc(s.players[l.owner].name)} ile ${t.name} arsasını paylaş, kirasının yüzde ${R.partnerShare * 100} payını al.`, `Ortak ol ${num(partnerCost(s, p.pos))}`, 'partner');
-  if (s.phase === 'ferry') { world.mark([nextDock(p.pos)]); html = ask('Vapur kalkıyor', `${TILES[nextDock(p.pos)].name} tarafına geçebilirsin.`, `Vapura bin ${num(R.ferryFee)}`, 'ferry'); }
-  if (s.phase === 'diver') html = `<h2>Bir midye aç</h2><p>İkisinde inci var, birinde ceza.</p><div class="shells">${[0, 1, 2].map((i) => `<button data-shell="${i}" aria-label="${i + 1}. midye"><img src="${shellPic}" alt=""></button>`).join('')}</div>`;
-  if (s.phase === 'debt') html = `<h2>${num(s.pending.total)} ödemelisin</h2><p>Kasanda ${p.cash} var. Satılacak arsayı seç:</p>${chips(ownedBy(s, s.turn), 'sell', (i) => `${TILES[i].name} ${num(sellValue(s, i))}`)}`;
-  if (s.phase === 'end') html = `${diceRow()}<h2>${t.name}</h2>${build}<button class="main" data-do="end">Turu bitir</button>`;
-  el.innerHTML = html;
-  on('[data-do]', (b) => send({ type: b.dataset.do }), el); on('[data-steer]', (b) => send({ type: 'steer', delta: +b.dataset.steer }), el);
-  on('[data-build]', (b) => send({ type: 'build', i: +b.dataset.build }), el); on('[data-sell]', (b) => send({ type: 'sell', i: +b.dataset.sell }), el);
-  on('[data-shell]', (b) => send({ type: 'shell', i: +b.dataset.shell }), el);
+  if (s.phase === 'debt') html = ask(`${s.pending.total} ödemelisin`, `Sende ${num(p.cash)} var. Satacağın arsayı seç.`, chips(ownedBy(s, s.turn), 'sell', (i) => `${TILES[i].name} +${num(sellValue(s, i))}`));
+  el.innerHTML = tip(s.phase) + html;
+  const act = (a) => { learn(s.phase); return send(a); };
+  on('[data-do]', (b) => act({ type: b.dataset.do }), el);
+  on('[data-build]', (b) => act({ type: 'build', i: +b.dataset.build }), el); on('[data-sell]', (b) => act({ type: 'sell', i: +b.dataset.sell }), el);
 }
 async function send(action) {
   if (busy || playing) return;
@@ -213,13 +213,13 @@ async function send(action) {
 
 function tileSheet(i) {
   const s = shown; const t = TILES[i]; const l = s.land[i];
-  const about = { lighthouse: `Her geçişte ${R.lapBonus} ve bir pusula kazandırır.`, bottle: 'Kıyıya vuran şişeden bir mesaj çıkar.', dock: `${R.ferryFee} karşılığı vapurla sonraki iskeleye geçilir.`, diver: 'Üç midyeden birini açarsın. Birinde ceza var.', whirl: 'Seni bir ile altı adacık arası geri sürükler.', market: 'O tur yarı fiyatına bir kat çıkabilirsin.', toll: 'Nakdinin onda birini alır.' };
+  const about = { lighthouse: `Her geçişte ${R.lapBonus} kazanırsın ve istediğin arsana bir kat çıkabilirsin.`, bottle: 'Şişeden bir mesaj çıkar. İyi de olabilir, kötü de.', dock: 'Vapur seni karşı iskeleye geçirir.' };
   if (!l) sheet.innerHTML = `<h2>${t.name}</h2><p>${about[t.kind]}</p><button class="main" id="kapat">Tamam</button>`;
   else {
     const d = DISTRICTS[t.d];
     sheet.innerHTML = `<span class="tag" style="--c:${d.color}">${d.name}, ${TERRAIN[d.terrain].name.toLocaleLowerCase('tr')}</span><h2>${t.name}</h2>
-      <p>${l.owner === null ? `Boş arsa, fiyatı ${t.price}.` : `Sahibi ${esc(s.players[l.owner].name)}.${l.partner !== null ? ` Ortağı ${esc(s.players[l.partner].name)}.` : ''}`} Her kat ${Math.round(t.price * R.buildRate)}.</p>
-      <table><tr><th>Yapı</th><th>Su kabarınca</th><th>Su çekilince</th></tr>${LEVELS.map((n, k) => `<tr class="${l.owner !== null && k === l.level ? 'on' : ''}"><td>${n}</td><td>${rent(s, i, 'high', k)}</td><td>${rent(s, i, 'low', k)}</td></tr>`).join('')}</table><button class="main" id="kapat">Tamam</button>`;
+      <p>${l.owner === null ? `Boş arsa, fiyatı ${t.price}.` : `Sahibi ${esc(s.players[l.owner].name)}.`} Bir kat ${buildCost(i)}.</p>
+      <table><tr><th>Kira</th><th>Su yüksek</th><th>Su alçak</th></tr>${LEVELS.map((n, k) => `<tr class="${l.owner !== null && k === l.level ? 'on' : ''}"><td>${n}</td><td>${rent(s, i, 'high', k)}</td><td>${rent(s, i, 'low', k)}</td></tr>`).join('')}</table><button class="main" id="kapat">Tamam</button>`;
   }
   on('#kapat', () => sheet.close(), sheet); sheet.showModal();
 }
@@ -259,17 +259,13 @@ async function animate(e, next, k) {
       if (into.length) play('gain');
       list.forEach((x) => count(x.p, x.n)); await wait(260); break;
     }
-    case 'card': { play('card'); const n = note(`<img src="${bottlePic}" alt=""><p>${esc(CARDS[e.c].text)}</p>`, 'letter'); await wait(2400); n.remove(); break; }
-    case 'shell': {
-      play('card'); const n = note(`<div class="shells">${e.shells.map((v, i) => `<div class="${i === e.i ? 'pick' : ''}"><img src="${shellPic}" alt=""><b>${v > 0 ? '+' : ''}${v}</b></div>`).join('')}</div>`);
-      await wait(1600); n.remove(); break;
-    }
-    case 'whirl': play('whirl'); await wait(450); break;
+    case 'card': { play('card'); const n = note(`<img src="${bottlePic}" alt=""><p>${esc(CARDS[e.c].text)}</p>`); await wait(2400); n.remove(); break; }
+    case 'ferry': play('whirl'); await wait(350); break;
     case 'bought': case 'build': case 'sold': s.land[e.i] = next.land[e.i]; world.lookAt(e.i); if (e.t !== 'sold') { play(e.t === 'build' ? 'build' : 'buy'); await wait(180); } hud(); await world.rise(e.i, lot(s, e.i), ms(620)); await wait(220); break;
-    case 'tide': { play('tide'); s.tide = e.tide; world.focus(null); world.tide(e.tide === 'high'); const n = note(e.tide === 'high' ? '<h2>Su kabarıyor</h2><p>Şimdi kıyı mahalleleri kazandırır.</p>' : '<h2>Su çekiliyor</h2><p>Şimdi tepe mahalleleri kazandırır.</p>', 'banner'); await wait(1900); n.remove(); break; }
-    case 'out': { play('out'); const n = note(`<h2>${esc(s.players[e.p].name)} battı</h2><p>Arsaları yeniden satışta.</p>`, 'banner'); await world.sink(e.p, ms(1700)); n.remove(); break; }
+    case 'tide': { play('tide'); s.tide = e.tide; world.focus(null); world.tide(e.tide === 'high'); const n = note(e.tide === 'high' ? '<h2>Su kabarıyor</h2><p>Kıyı arsaları artık 1,5 kat kira alıyor.</p>' : '<h2>Su çekiliyor</h2><p>Tepe arsaları artık 1,5 kat kira alıyor.</p>', 'banner'); await wait(1900); n.remove(); break; }
+    case 'out': { play('out'); const n = note(`<h2>${esc(s.players[e.p].name)} elendi</h2><p>Arsaları yeniden satışta.</p>`, 'banner'); await world.sink(e.p, ms(1700)); n.remove(); break; }
     case 'over': play(e.p === session.you ? 'win' : 'out'); break;
-    case 'log': { const li = document.createElement('li'); li.innerHTML = `<b>${esc(s.players[e.p].name)}</b> ${esc(e.text)}`; const log = $('.log'); log.prepend(li); while (log.children.length > 30) log.lastChild.remove(); break; }
+    case 'log': { said = `${e.p === session.you ? 'Sen' : esc(s.players[e.p].name)}: ${esc(e.text)}`; const line = $('.panel .who p'); if (line) line.innerHTML = said; break; }
   }
 }
 function count(p, n) {
@@ -285,19 +281,19 @@ function pair(ev) {
 }
 
 setInterval(() => {
-  const el = $('.person.now small'); const { room } = session ?? {};
+  const el = $('.person.now b'); const { room } = session ?? {};
   if (!el || !room?.deadline) return;
   const left = Math.max(0, Math.round((room.deadline - room.now - (performance.now() - room.at)) / 1000));
-  if (left <= 30) el.textContent = `${left} saniye kaldı`;
+  if (left <= 30) el.textContent = `${left} sn`;
 }, 500);
 
-await Promise.all(['800 40px Sofia', '600 20px Sofia', '400 40px Bowlby'].map((f) => document.fonts.load(f, 'Gelgit ığşçöü'))).catch(() => {});
-try { world = createWorld($('#sahne')); } catch (e) { console.error(e); app.innerHTML = '<div class="box nogl"><h2>3B görüntü açılamadı</h2><p>Gelgit, WebGL destekleyen güncel bir tarayıcı ister. Tarayıcı ayarlarından donanım hızlandırmayı açıp tekrar dene.</p></div>'; throw e; }
-world.portraits.forEach((c, i) => { faces[i] = c.toDataURL(); }); shellPic = world.props.shell.toDataURL(); bottlePic = world.props.bottle.toDataURL();
+await Promise.all(['700 40px Familjen', '500 20px Familjen'].map((f) => document.fonts.load(f, 'Gelgit ığşçöü'))).catch(() => {});
+try { world = createWorld($('#sahne')); } catch (e) { console.error(e); app.innerHTML = '<div class="plate nogl"><h2>3B görüntü açılamadı</h2><p>Gelgit, WebGL destekleyen güncel bir tarayıcı ister. Tarayıcı ayarlarından donanım hızlandırmayı açıp tekrar dene.</p></div>'; throw e; }
+world.portraits.forEach((c, i) => { faces[i] = c.toDataURL(); }); bottlePic = world.props.bottle.toDataURL();
 world.onPick = (i) => { if (shown && !sheet.open) tileSheet(i); };
 world.onRebuild = () => { if (shown && $('.game')) world.sync(TILES.map((_, i) => lot(shown, i)), shown); };
 world.onResize = () => world.setRect(stage(document.body.dataset.mode));
 
 home();
-const back = new URLSearchParams(location.search).get('oda')?.toUpperCase();
+const back = linkCode();
 if (back && savedToken(back)) call({ op: 'join', code: back, token: savedToken(back), ...me }).then(enter).catch((e) => toast(e.message));
