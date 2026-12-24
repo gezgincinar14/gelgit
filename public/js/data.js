@@ -53,8 +53,8 @@ export const CARDS = [
 ];
 
 export const CHARACTERS = [
-  { id: 'marti', name: 'Müjgan', kind: 'Martı', color: '#e9edec', reserve: 130, bold: 0.9 },
-  { id: 'yengec', name: 'Yakup', kind: 'Yengeç', color: '#d6402b', reserve: 50, bold: 1.3 },
-  { id: 'kedi', name: 'Karamel', kind: 'Kedi', color: '#f0a03a', reserve: 90, bold: 1.1 },
+  { id: 'marti', name: 'Müjgan', kind: 'Martı', color: '#4a90b8', reserve: 130, bold: 0.9 },
+  { id: 'yengec', name: 'Yakup', kind: 'Yengeç', color: '#cf4a35', reserve: 50, bold: 1.3 },
+  { id: 'kedi', name: 'Karamel', kind: 'Kedi', color: '#e39a35', reserve: 90, bold: 1.1 },
   { id: 'ahtapot', name: 'Aytekin', kind: 'Ahtapot', color: '#7a5cc0', reserve: 80, bold: 1.0 },
 ];
