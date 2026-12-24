@@ -37,7 +37,7 @@ function home() {
     <div><span class="lab">Karakterin</span><div class="chars">${CHARACTERS.map((c, i) => `<button data-char="${i}" aria-pressed="${i === me.char}">${pic(i)}${c.kind}</button>`).join('')}</div></div>
     ${code ? `<button class="main" id="gir">${esc(code)} odasına katıl</button>` : '<button class="main" id="kur">Arkadaşlarla oda kur</button>'}
     ${code ? '<button id="kur">Yeni oda kur</button>' : `<div class="row"><input class="grow" style="width:0" id="kod" type="text" maxlength="5" placeholder="Oda kodu" aria-label="Oda kodu" autocapitalize="characters"><button id="gir">Katıl</button></div>`}
-    <hr><div class="row"><button class="grow" id="bot">Botlarla oyna</button>${saved ? '<button class="grow" id="devam">Kaldığın yerden sürdür</button>' : ''}<button id="kural">Nasıl oynanır?</button></div></section></div>`;
+    <hr><div class="row"><button class="grow" id="bot">Botlarla oyna</button>${saved ? '<button class="grow" id="devam">Devam et</button>' : ''}<button id="kural">Nasıl oynanır?</button></div></section></div>`;
   const remember = () => {
     me.name = $('#ad').value.trim() || 'Kaptan';
     localStorage.setItem('gelgit.ad', me.name); localStorage.setItem('gelgit.karakter', me.char);

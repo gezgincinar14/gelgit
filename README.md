@@ -12,4 +12,4 @@
 1. Depoyu Vercel'de içe aktar. Framework olarak "Other" seç, derleme komutu gerekmez.
 2. Projenin Storage bölümünden Upstash Redis ekleyip projeye bağla.
    `KV_REST_API_URL` ve `KV_REST_API_TOKEN` (ya da `UPSTASH_REDIS_REST_URL` / `_TOKEN`) tanımlanmış olmalı.
-3. Yeniden yayınla. Veritabanı yoksa botlu oyun çalışır, oda kurma uyarı verir.
+3. `main` dalına gönderilen her değişiklik yayına çıkar; veritabanı bağlandıktan sonra bir yayın gerekir. Veritabanı yoksa botlu oyun çalışır, oda kurma uyarı verir.
