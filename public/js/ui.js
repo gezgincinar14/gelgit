@@ -1,7 +1,6 @@
 import { TILES, DISTRICTS, TERRAIN, LEVELS, CARDS, CHARACTERS, RULES as R } from './data.js';
 import { rent, buildCost, buildable, ownedBy, sellValue, netWorth, hasUnion, moon } from './engine.js';
 import { createWorld } from './world.js';
-import { artUrl } from './art.js';
 import { play, isMuted, toggleMute, ambience } from './audio.js';
 import { localSession, onlineSession, savedLocal, savedToken, call } from './session.js';
 
@@ -10,7 +9,7 @@ const app = $('#app'); const sheet = $('#sheet');
 const esc = (t) => String(t).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const num = (n) => `<span class="num">${n}</span>`;
-let world; const faces = []; const art = Object.fromEntries(TILES.map((t) => [t.name, '']));
+let world; const faces = [];
 const pic = (c) => `<span class="avatar" style="--c:${CHARACTERS[c].color}"><img src="${faces[c]}" alt=""></span>`;
 const small = () => matchMedia('(max-width:860px),(max-aspect-ratio:1/1)').matches;
 
@@ -62,8 +61,8 @@ function home() {
 // Sahnenin arayüzden boş kalan alanı
 function stage(mode) {
   const w = innerWidth; const h = innerHeight; const s = small(); document.body.dataset.mode = mode;
-  if (mode === 'home') return s ? { x: 0, y: 0, w, h: h * 0.44 } : { x: w * 0.36, y: 0, w: w * 0.64, h };
-  const top = ($('.bar')?.offsetHeight || 60) + (s ? 14 : 22); const foot = s ? 204 : 152; return { x: s ? 2 : 20, y: top, w: w - (s ? 4 : 40), h: h - top - foot };
+  if (mode === 'home') return s ? { x: 0, y: 0, w, h: h * 0.42 } : { x: w * 0.36, y: 0, w: w * 0.64, h };
+  const top = ($('.bar')?.offsetHeight || 60) + (s ? 14 : 22); const foot = s ? 204 : 152; return { x: s ? 0 : 20, y: s ? 64 : top, w: w - (s ? 0 : 40), h: s ? h - 64 - 150 : h - top - foot };
 }
 
 function botSetup() {
@@ -155,8 +154,8 @@ const learn = (k) => { learned.add(k); localStorage.setItem('gelgit.rehber', [..
 
 // ---------- masa ----------
 function table() {
-  said = ''; app.innerHTML = '<div class="game"><div class="bar"><div class="people"></div><div class="tide"></div><button id="menu">Menü</button></div><section class="panel" aria-live="polite"></section></div>';
-  on('#menu', menu);
+  said = ''; app.innerHTML = '<div class="game"><div class="bar"><div class="people"></div><div class="tide"></div><button id="menu">Menü</button><canvas id="mini" width="144" height="200" role="button" aria-label="Bütün tahtayı göster"></canvas></div><section class="panel" aria-live="polite"></section></div>';
+  on('#menu', menu); on('#mini', () => world.overview());
   hud(); world.setMode('game', stage('game')); world.setPlayers(shown.players.map((p) => ({ char: p.char, pos: p.pos }))); world.sync(TILES.map((_, i) => lot(shown, i)), shown); ambience();
 }
 const lot = (s, i) => {
@@ -170,9 +169,15 @@ function hud() {
   $('.tide').innerHTML = `<i aria-hidden="true"></i><div><b>${high ? 'Kıyılar pahalı' : 'Tepeler pahalı'}</b>${s.limit ? `Tur ${s.round}/${s.limit}` : `Tur ${s.round}`}${moon(s) > 1 ? `, kiralar ${moon(s).toFixed(1).replace('.', ',')} kat` : ''}</div>`;
   $('.people').innerHTML = s.players.map((p, i) => `<div class="person ${i === s.turn && s.phase !== 'over' ? 'now' : ''} ${p.out ? 'out' : ''}" data-p="${i}" style="--c:${CHARACTERS[p.char].color}">${pic(p.char)}<div><b>${i === session.you ? 'Sen' : esc(p.name)}</b><span class="num">${p.out ? 'Elendi' : p.cash}</span></div></div>`).join('');
 }
+// Küçük harita: sahipler renkli, oyuncular beyaz nokta
+function mini() {
+  const x = $('#mini').getContext('2d'); x.setTransform(2, 0, 0, 2, 0, 0); x.clearRect(0, 0, 72, 100); const at = TILES.map((_, i) => (i < 8 ? [0, 7 - i] : i < 11 ? [i - 7, 0] : i < 18 ? [3, i - 10] : [20 - i, 7])); const col = (p) => CHARACTERS[shown.players[p].char].color;
+  at.forEach(([c, r], i) => { const o = shown.land[i]?.owner ?? null; x.fillStyle = o === null ? '#e9dcc0' : col(o); x.fillRect(6 + c * 15.5, 6 + r * 11.2, 13.5, 9.2); });
+  shown.players.forEach((p, i) => { if (p.out) return; const [c, r] = at[p.pos]; const you = i === shown.turn; x.fillStyle = col(i); x.strokeStyle = '#fff'; x.lineWidth = 2; x.beginPath(); x.arc(12.8 + c * 15.5 + (i % 2 ? 2 : -2), 10.6 + r * 11.2, you ? 5 : 3.5, 0, 7); x.fill(); x.stroke(); });
+}
 function render() {
   if (!$('.game')) return;
-  hud(); world.sync(TILES.map((_, i) => lot(shown, i)), shown); panel();
+  hud(); mini(); world.sync(TILES.map((_, i) => lot(shown, i)), shown); panel();
 }
 
 const mine = () => shown.turn === session.you && shown.phase !== 'over';
@@ -181,7 +186,7 @@ const chips = (list, attr, label) => `<div class="chips">${list.map((i) => `<but
 function panel() {
   const el = $('.panel'); const s = shown; const p = s.players[s.turn]; const t = TILES[p.pos]; const l = s.land[p.pos];
   const picks = mine() && s.phase === 'build' ? buildable(s) : []; world.mark(picks.length ? picks : s.phase === 'over' ? [] : [p.pos]);
-  world.hideDice();
+  world.hideDice(); if (picks.length !== 1) world.follow(p.pos); else world.follow(picks[0]);
   if (s.phase === 'over') {
     const order = s.players.map((_, i) => i).sort((x, y) => (y === s.winner) - (x === s.winner) || netWorth(s, y) - netWorth(s, x));
     el.innerHTML = `<h2>${s.winner === session.you ? 'Kazandın!' : `${esc(s.players[s.winner].name)} kazandı`}</h2><div class="score">${order.map((i) => `<div class="row">${pic(s.players[i].char)}<b class="grow">${esc(s.players[i].name)}</b>${num(netWorth(s, i))}</div>`).join('')}</div><button class="main" id="yeni">Yeni oyun</button>`;
@@ -191,13 +196,12 @@ function panel() {
     el.innerHTML = `<div class="who">${pic(p.char)}<div><h2>${esc(p.name)} oynuyor</h2><p>${said || '&nbsp;'}</p></div></div>`; return;
   }
   const ask = (title, text, acts, kind = '') => `<div class="ask ${kind}"><h2>${title}</h2>${text ? `<p>${text}</p>` : ''}</div>${acts}`;
-  const deed = (i) => `<img class="deed" style="--c:${DISTRICTS[TILES[i].d].color}" src="${art[TILES[i].name]}" alt="">`;
   let html = '';
   if (s.phase === 'roll') html = ask('Sıra sende', said, '<button class="main" data-do="roll">Zar at</button>');
-  if (s.phase === 'buy') html = deed(p.pos) + ask(t.name, `Kirası şimdi ${num(rent(s, p.pos))}, su dönünce ${num(rent(s, p.pos, s.tide === 'high' ? 'low' : 'high'))}.`, `<div class="acts"><button class="main" data-do="buy">${t.price} öde, satın al</button><button data-do="pass">Alma</button></div>`);
+  if (s.phase === 'buy') html = ask(t.name, `Kirası şimdi ${num(rent(s, p.pos))}, su dönünce ${num(rent(s, p.pos, s.tide === 'high' ? 'low' : 'high'))}.`, `<div class="acts"><button class="main" data-do="buy">${t.price} öde, satın al</button><button data-do="pass">Alma</button></div>`);
   if (s.phase === 'build') {
     const i = picks[0];
-    html = picks.length === 1 ? deed(i) + ask(`${TILES[i].name}: ${LEVELS[s.land[i].level + 1]}`, `Kirası ${num(rent(s, i))} yerine ${num(rent(s, i, s.tide, s.land[i].level + 1))} olur.`, `<div class="acts"><button class="main" data-build="${i}">${buildCost(i)} öde, kat çık</button><button data-do="pass">Çıkma</button></div>`)
+    html = picks.length === 1 ? ask(`${TILES[i].name}: ${LEVELS[s.land[i].level + 1]}`, `Kirası ${num(rent(s, i))} yerine ${num(rent(s, i, s.tide, s.land[i].level + 1))} olur.`, `<div class="acts"><button class="main" data-build="${i}">${buildCost(i)} öde, kat çık</button><button data-do="pass">Çıkma</button></div>`)
       : ask('Hangi arsana kat çıkacaksın?', '', `<button data-do="pass">Çıkma</button>${chips(picks, 'build', (k) => `${TILES[k].name} ${num(buildCost(k))}`)}`, 'pick');
   }
   if (s.phase === 'debt') html = ask(`${s.pending.total} ödemelisin`, `Sende ${num(p.cash)} var. Satacağın arsayı seç.`, chips(ownedBy(s, s.turn), 'sell', (i) => `${TILES[i].name} +${num(sellValue(s, i))}`));
@@ -249,8 +253,8 @@ function note(html, kind = '') {
 async function animate(e, next, k) {
   const s = shown; const ms = (n) => n * k; const wait = (n) => sleep(ms(n));
   switch (e.t) {
-    case 'dice': $('.panel').innerHTML = `<div class="who">${pic(s.players[e.p].char)}<h2>${e.p === session.you ? 'Zar atıyorsun' : `${esc(s.players[e.p].name)} zar atıyor`}</h2></div>`; await world.roll(e.dice, ms(1050), (n) => play('knock', 1 / n)); $('.panel h2').textContent = `${e.dice[0]} + ${e.dice[1]} = ${e.dice[0] + e.dice[1]} adım`; await wait(750); break;
-    case 'move': { if (!small()) world.hideDice(); world.mark([e.path.at(-1)]); const long = e.path.length > 8; await world.walk(e.p, e.path, ms(long ? 190 : 280), () => play('step')); s.players[e.p].pos = e.path.at(-1) ?? s.players[e.p].pos; await wait(120); break; }
+    case 'dice': world.follow(s.players[e.p].pos); if (small()) await wait(500); $('.panel').innerHTML = `<div class="who">${pic(s.players[e.p].char)}<h2>${e.p === session.you ? 'Zar atıyorsun' : `${esc(s.players[e.p].name)} zar atıyor`}</h2></div>`; await world.roll(e.dice, ms(1050), (n) => play('knock', 1 / n)); $('.panel h2').textContent = `${e.dice[0]} + ${e.dice[1]} = ${e.dice[0] + e.dice[1]} adım`; await wait(750); break;
+    case 'move': { world.hideDice(); world.mark([e.path.at(-1)]); const long = e.path.length > 8; await world.walk(e.p, e.path, ms(long ? 190 : 280), () => play('step')); s.players[e.p].pos = e.path.at(-1) ?? s.players[e.p].pos; mini(); await wait(120); break; }
     case 'cash': case 'lap': {
       const list = e.group ?? [e]; const out = list.filter((x) => x.n < 0); const into = list.filter((x) => x.n > 0);
       const big = Math.max(...list.map((x) => Math.abs(x.n)));
@@ -259,7 +263,7 @@ async function animate(e, next, k) {
       if (into.length) play('gain');
       list.forEach((x) => count(x.p, x.n)); await wait(750); break;
     }
-    case 'card': { play('card'); const n = note(`<img src="${art['Şişe']}" alt=""><p>${esc(CARDS[e.c].text)}</p>`); await wait(2400); n.remove(); break; }
+    case 'card': { play('card'); const n = note(`<img src="${world.bottle}" alt=""><p>${esc(CARDS[e.c].text)}</p>`); await wait(2400); n.remove(); break; }
     case 'ferry': play('whirl'); await wait(350); break;
     case 'bought': case 'build': case 'sold': s.land[e.i] = next.land[e.i]; if (e.t !== 'sold') { play(e.t === 'build' ? 'build' : 'buy'); await wait(180); } hud(); await world.rise(e.i, lot(s, e.i), ms(620)); await wait(220); break;
     case 'tide': { play('tide'); s.tide = e.tide; const n = note(e.tide === 'high' ? '<h2>Su kabarıyor</h2><p>Kıyı arsaları artık 1,5 kat kira alıyor.</p>' : '<h2>Su çekiliyor</h2><p>Tepe arsaları artık 1,5 kat kira alıyor.</p>', 'banner'); await wait(1900); n.remove(); break; }
@@ -287,9 +291,9 @@ setInterval(() => {
   if (left <= 30) el.textContent = `${left} sn`;
 }, 500);
 
-await Promise.all(['700 40px Familjen', '500 20px Familjen'].map((f) => document.fonts.load(f, 'Gelgit ığşçöü'))).catch(() => {});
+await Promise.all(['800 40px Alegreya', '500 20px Alegreya'].map((f) => document.fonts.load(f, 'Gelgit ığşçöü'))).catch(() => {});
 try { world = createWorld($('#sahne')); } catch (e) { console.error(e); app.innerHTML = '<div class="plate nogl"><h2>3B görüntü açılamadı</h2><p>Gelgit, WebGL destekleyen güncel bir tarayıcı ister. Tarayıcı ayarlarından donanım hızlandırmayı açıp tekrar dene.</p></div>'; throw e; }
-world.portraits.forEach((c, i) => { faces[i] = c.toDataURL(); }); Object.keys(art).forEach((k) => { art[k] = artUrl(k); });
+world.portraits.forEach((c, i) => { faces[i] = c; });
 world.onPick = (i) => { if (shown && !sheet.open) tileSheet(i); };
 world.onRebuild = () => { if (shown && $('.game')) world.sync(TILES.map((_, i) => lot(shown, i)), shown); };
 world.onResize = () => world.setRect(stage(document.body.dataset.mode));

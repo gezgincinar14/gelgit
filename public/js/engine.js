@@ -4,7 +4,7 @@
 import { RULES as R, TILES, DISTRICTS, TERRAIN, CARDS, CHARACTERS } from './data.js';
 
 const N = TILES.length;
-export const VERSION = 2;
+export const VERSION = 3;
 
 function rand(s) {
   s.seed = (s.seed + 0x6d2b79f5) | 0;

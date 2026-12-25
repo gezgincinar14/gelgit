@@ -57,7 +57,7 @@ test('kat hakkı: kendi arsan ya da Fener geçişi', () => {
 });
 
 test('ödeyemeyen satar, satacak şeyi yoksa batar', () => {
-  const s = at({ phase: 'debt', pending: { to: 1, total: 200 } }); s.players[0].cash = 20; s.land[17].owner = 0; s.land[18].owner = 0;
+  const s = at({ phase: 'debt', pending: { to: 1, total: 200 } }); s.players[0].cash = 20; s.land[16].owner = 0; s.land[17].owner = 0;
   const before = s.players[1].cash; while (s.phase === 'debt') apply(s, botMove(s));
   assert.equal(s.players[1].cash, before + 200); assert.ok(s.players[0].cash >= 0); assert.equal(s.turn, 1);
   let broke = 0; for (let seed = 1; seed < 40; seed++) { const z = newGame({ seats: seats(2), seed }); z.land.forEach((l) => l && Object.assign(l, { owner: 1, level: 3 })); z.players[0].cash = 1; apply(z, { type: 'roll' }); if (z.phase === 'over') { broke++; assert.equal(z.winner, 1); } }
@@ -66,5 +66,5 @@ test('ödeyemeyen satar, satacak şeyi yoksa batar', () => {
 
 test('sırası olmayan hamle reddedilir', () => {
   const s = at({}); assert.throws(() => apply(s, { type: 'buy' })); assert.throws(() => apply(s, { type: 'pass' })); assert.throws(() => apply(s, { type: 'build', i: 1 }));
-  assert.equal(nextDock(19), 8); assert.equal(TILES.length, 24); assert.equal(netWorth(s, 0), R.startCash);
+  assert.equal(nextDock(14), 4); assert.equal(TILES.length, 20); assert.equal(netWorth(s, 0), R.startCash);
 });

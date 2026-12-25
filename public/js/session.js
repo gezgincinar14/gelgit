@@ -35,7 +35,7 @@ export async function call(body) {
   return j;
 }
 
-const seatKey = (code) => `gelgit.oda2.${code}`;
+const seatKey = (code) => `gelgit.oda3.${code}`;
 export const savedToken = (code) => localStorage.getItem(seatKey(code));
 
 export function onlineSession({ first, onRoom, onBatch, onError }) {

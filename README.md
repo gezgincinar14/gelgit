@@ -4,8 +4,8 @@
 
 - `public/js/engine.js`: kurallar (tarayıcı ve sunucu aynı motoru kullanır)
 - `public/js/data.js`: tahta, kartlar, fiyatlar
-- `public/js/board.js`, `art.js`: tahtanın yerleşimi, baskısı ve kare resimleri
-- `public/js/world.js`: masa, pullar, zarlar ve hareketler
+- `public/js/harbor.js`: kareler, fenerli ada ve su
+- `public/js/world.js`: ışık, kamera, taşlar, zarlar ve hareketler
 - `lib/rooms.js`, `api/room.js`: online odalar
 - `node dev.mjs`: yerelde aç (http://localhost:3000)
 - `npm test`: testler

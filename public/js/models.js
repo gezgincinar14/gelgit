@@ -3,6 +3,7 @@ import * as T from '../vendor/three.js';
 
 let seed = 7;
 export const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+const between = (a, b) => a + (b - a) * rnd();
 
 // Nesne uzayında ince gürültü: düz renkler taş, sıva ve ahşap gibi görünür.
 function grain(mat, scale, strength) {
@@ -23,15 +24,19 @@ function grain(mat, scale, strength) {
   mat.customProgramCacheKey = () => `g${scale}/${strength}`;
   return mat;
 }
-export const MATTE = grain(new T.MeshStandardMaterial({ vertexColors: true, roughness: 0.75 }), 12, 0.14);
+export const MATTE = grain(new T.MeshStandardMaterial({ vertexColors: true, roughness: 0.86 }), 9, 0.42);
+export const EARTH = grain(new T.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 }), 5, 0.6);
 export const GLAZE = grain(new T.MeshPhysicalMaterial({ vertexColors: true, roughness: 0.52, clearcoat: 0.35, clearcoatRoughness: 0.4 }), 14, 0.16);
+export const LAMP = new T.MeshStandardMaterial({ color: '#40351f', emissive: '#ffb347', emissiveIntensity: 0.25, roughness: 0.4 });
+
 // Parça toplayıcı: birçok küçük geometriyi köşe renkleriyle tek ağda birleştirir.
 export class Kit {
-  constructor() { this.parts = []; }
+  constructor() { this.parts = []; this.lamps = []; }
   add(geo, color, { p = [0, 0, 0], r = [0, 0, 0], s = 1, jitter = 0.05, dark = 0 } = {}) {
     const g = geo.index ? geo.toNonIndexed() : geo.clone();
     const size = Array.isArray(s) ? s : [s, s, s];
     g.applyMatrix4(new T.Matrix4().compose(new T.Vector3(...p), new T.Quaternion().setFromEuler(new T.Euler(...r)), new T.Vector3(...size)));
+    if (color === 'lamp') { this.lamps.push(strip(g)); return this; }
     const c = new T.Color(color); const k = 1 + (rnd() - 0.5) * 2 * jitter;
     const n = g.attributes.position.count; const arr = new Float32Array(n * 3);
     let lo = Infinity; let hi = -Infinity; const y = g.attributes.position;
@@ -43,25 +48,116 @@ export class Kit {
     g.setAttribute('color', new T.BufferAttribute(arr, 3)); this.parts.push(strip(g));
     return this;
   }
-  box(w, h, d, color, o = {}) { return this.add(new T.RoundedBoxGeometry(w, h, d, 2, Math.min(w, h, d) * (o.bevel ?? 0.14)), color, o); }
+  box(w, h, d, color, o = {}) { return this.add(new T.RoundedBoxGeometry(w, h, d, Math.max(w, h, d) < 0.35 ? 1 : 2, Math.min(w, h, d) * (o.bevel ?? 0.14)), color, o); }
   cyl(a, b, h, color, o = {}) { return this.add(new T.CylinderGeometry(a, b, h, o.seg ?? 20), color, o); }
-  ball(r, color, o = {}) { return this.add(new T.SphereGeometry(r, 24, 16), color, o); }
+  ball(r, color, o = {}) { return this.add(new T.SphereGeometry(r, ...(r < 0.07 ? [10, 7] : r < 0.15 ? [14, 10] : [24, 16])), color, o); }
   cone(r, h, color, o = {}) { return this.add(new T.ConeGeometry(r, h, o.seg ?? 20), color, o); }
   tube(points, r, color, o = {}) {
     return this.add(new T.TubeGeometry(new T.CatmullRomCurve3(points.map((q) => new T.Vector3(...q))), 20, r, 8), color, o);
   }
   put(kit, { p = [0, 0, 0], r = 0, s = 1 } = {}) {
     const m = new T.Matrix4().compose(new T.Vector3(...p), new T.Quaternion().setFromEuler(new T.Euler(0, r, 0)), new T.Vector3(s, s, s));
-    kit.parts.forEach((g) => this.parts.push(g.clone().applyMatrix4(m)));
+    kit.parts.forEach((g) => this.parts.push(g.clone().applyMatrix4(m))); kit.lamps.forEach((g) => this.lamps.push(g.clone().applyMatrix4(m)));
     return this;
   }
   build(mat = MATTE) {
     const g = new T.Group();
-    const x = new T.Mesh(T.mergeGeometries(this.parts), mat); x.castShadow = x.receiveShadow = true; g.add(x);
+    const make = (list, m) => { if (!list.length) return; const x = new T.Mesh(T.mergeGeometries(list), m); x.castShadow = true; x.receiveShadow = m !== LAMP; g.add(x); };
+    make(this.parts, mat); make(this.lamps, LAMP);
     return g;
   }
 }
 function strip(g) { Object.keys(g.attributes).forEach((k) => { if (!['position', 'normal', 'color'].includes(k)) g.deleteAttribute(k); }); return g; }
+
+// ---------- yapılar ----------
+const WOOD = '#8a5c36'; const BEAM = '#5b3a22'; const PLASTER = '#efe2c6'; const STONE = '#a59c8c';
+
+// Kiremitler tek tek sıra halinde bindirilir.
+function roof(k, w, d, h, y, color, x = 0, z = 0) {
+  const slope = Math.atan2(h, d / 2); const len = Math.hypot(h, d / 2); const rows = Math.max(3, Math.round(len / 0.1)); const cols = Math.max(4, Math.round(w / 0.12));
+  for (const side of [1, -1]) for (let i = 0; i < rows; i++) for (let j = 0; j < cols; j++) {
+    const t = (i + 0.5) / rows; const zz = side * (d / 2) * (1 - t) * 1.12;
+    k.box(w / cols * 0.96, 0.035, (len / rows) * 1.35, color, { p: [x - w / 2 + (j + 0.5) * (w / cols), y + h * t + 0.02, z + zz], r: [side * slope, 0, 0], jitter: 0.16, bevel: 0.3 });
+  }
+  k.cyl(0.035, 0.035, w * 1.04, color, { p: [x, y + h + 0.04, z], r: [0, 0, Math.PI / 2], seg: 8 });
+}
+function gable(k, w, d, h, y, color, x = 0, z = 0) {
+  // Üçgen alın: iki uçta dik duvar
+  for (const s of [-1, 1]) for (let i = 0; i < 5; i++) k.box(0.05, h / 5, d * 0.94 * (1 - (i + 0.5) / 5), color, { p: [x + s * (w / 2 - 0.06), y + (h * (i + 0.5)) / 5, z], bevel: 0.05 });
+}
+function windowAt(k, x, y, z, r = 0, s = 1) {
+  k.box(0.15 * s, 0.19 * s, 0.04, BEAM, { p: [x, y, z], r: [0, r, 0] });
+  k.add(new T.BoxGeometry(0.1 * s, 0.14 * s, 0.05), 'lamp', { p: [x, y, z], r: [0, r, 0] });
+}
+function crate(k, x, y, z, s = 0.13) { k.box(s, s, s, WOOD, { p: [x, y + s / 2, z], r: [0, rnd() * 2, 0], jitter: 0.15 }); }
+function barrel(k, x, y, z) { k.cyl(0.055, 0.055, 0.15, WOOD, { p: [x, y + 0.075, z], seg: 12 }); k.cyl(0.062, 0.062, 0.02, '#4a4a4a', { p: [x, y + 0.05, z], seg: 12 }); k.cyl(0.062, 0.062, 0.02, '#4a4a4a', { p: [x, y + 0.11, z], seg: 12 }); }
+
+export function stall(color) {
+  const k = new Kit();
+  for (const x of [-0.36, 0.36]) for (const z of [-0.2, 0.2]) k.cyl(0.022, 0.026, z < 0 ? 0.66 : 0.56, BEAM, { p: [x, z < 0 ? 0.33 : 0.28, z], seg: 8 });
+  k.box(0.8, 0.05, 0.3, WOOD, { p: [0, 0.27, 0.12] }).box(0.76, 0.24, 0.04, WOOD, { p: [0, 0.13, 0.24], dark: 0.3 });
+  for (let i = 0; i < 8; i++) k.box(0.108, 0.025, 0.56, i % 2 ? '#f3ead7' : color, { p: [-0.378 + i * 0.108, 0.63, 0.02], r: [0.2, 0, 0], jitter: 0.03 }).cyl(0.054, 0.054, 0.025, i % 2 ? '#f3ead7' : color, { p: [-0.378 + i * 0.108, 0.55, 0.3], r: [Math.PI / 2, 0, 0], seg: 12 });
+  const fruit = ['#d9482b', '#e9a62a', '#7fa33a'];
+  for (let b = 0; b < 3; b++) { k.box(0.21, 0.05, 0.2, '#b58650', { p: [-0.25 + b * 0.25, 0.31, 0.12] }); for (let i = 0; i < 9; i++) k.ball(0.034, fruit[b], { p: [-0.31 + b * 0.25 + (i % 3) * 0.06, 0.355 + between(0, 0.015), 0.06 + Math.floor(i / 3) * 0.06], jitter: 0.15 }); }
+  crate(k, -0.4, 0, -0.32); crate(k, -0.28, 0, -0.36, 0.11); barrel(k, 0.36, 0, -0.34);
+  return k;
+}
+export function workshop(color) {
+  const k = new Kit();
+  k.box(0.86, 0.1, 0.66, STONE, { p: [0, 0.05, 0] }).box(0.78, 0.46, 0.58, PLASTER, { p: [0, 0.32, 0], bevel: 0.04, dark: 0.22 });
+  for (const x of [-0.38, 0, 0.38]) for (const z of [-0.295, 0.295]) k.box(0.05, 0.48, 0.04, BEAM, { p: [x, 0.33, z] });
+  for (const z of [-0.295, 0.295]) k.box(0.82, 0.05, 0.05, BEAM, { p: [0, 0.55, z] });
+  gable(k, 0.8, 0.62, 0.32, 0.55, PLASTER); roof(k, 0.96, 0.72, 0.36, 0.54, color);
+  k.box(0.2, 0.33, 0.05, WOOD, { p: [-0.19, 0.27, 0.3] }).ball(0.014, '#d9b04a', { p: [-0.13, 0.27, 0.33] });
+  windowAt(k, 0.19, 0.36, 0.3, 0, 1.2); windowAt(k, 0.4, 0.36, 0, Math.PI / 2); windowAt(k, -0.4, 0.36, 0, Math.PI / 2);
+  k.box(0.13, 0.36, 0.13, '#9b5f48', { p: [0.24, 0.86, -0.13] }).box(0.17, 0.05, 0.17, STONE, { p: [0.24, 1.04, -0.13] });
+  crate(k, 0.44, 0, 0.36); barrel(k, 0.3, 0, 0.4);
+  return k;
+}
+export function tower(color) {
+  const k = new Kit(); const half = workshop(color);
+  k.put(half, { p: [-0.12, 0, 0.04], s: 0.8 });
+  k.cyl(0.24, 0.29, 1.15, '#cfc3ab', { p: [0.3, 0.575, -0.12], dark: 0.3, seg: 24 });
+  for (let r = 0; r < 9; r++) for (let i = 0; i < 12; i++) if (rnd() > 0.45) { const a = (i / 12) * 6.283 + r * 0.26; const R = 0.288 - r * 0.0055; k.box(0.12, 0.07, 0.03, STONE, { p: [0.3 + Math.sin(a) * R, 0.08 + r * 0.12, -0.12 + Math.cos(a) * R], r: [0, a, 0], jitter: 0.16 }); }
+  k.cyl(0.33, 0.27, 0.1, STONE, { p: [0.3, 1.18, -0.12], seg: 24 });
+  for (let i = 0; i < 10; i++) { const a = (i / 10) * 6.283; k.box(0.09, 0.1, 0.06, STONE, { p: [0.3 + Math.sin(a) * 0.29, 1.27, -0.12 + Math.cos(a) * 0.29], r: [0, a, 0], jitter: 0.12 }); }
+  k.cyl(0.17, 0.17, 0.26, PLASTER, { p: [0.3, 1.34, -0.12] });
+  for (let r = 0; r < 6; r++) k.cyl(0.26 * (1 - (r + 1) / 6.4), 0.27 * (1 - r / 6.4), 0.1, color, { p: [0.3, 1.5 + r * 0.075, -0.12], jitter: 0.12, seg: 20 });
+  k.ball(0.035, '#d9b04a', { p: [0.3, 2, -0.12] });
+  for (const [a, y] of [[0.3, 0.55], [0.3, 0.92], [1.5, 0.8], [-0.9, 0.75]]) windowAt(k, 0.3 + Math.sin(a) * 0.27, y, -0.12 + Math.cos(a) * 0.27, a, 0.8);
+  for (let i = 0; i < 4; i++) k.add(new T.BoxGeometry(0.06, 0.1, 0.02), 'lamp', { p: [0.3 + Math.sin(i * 1.57 + 0.4) * 0.17, 1.35, -0.12 + Math.cos(i * 1.57 + 0.4) * 0.17], r: [0, i * 1.57 + 0.4, 0] });
+  return k;
+}
+
+// Boş arsaların mahalleye göre süsü
+export const LOT = [
+  () => { const k = new Kit(); for (const x of [-0.4, 0.4]) k.cyl(0.02, 0.03, 0.62, BEAM, { p: [x, 0.31, 0], seg: 8 }); for (let i = 0; i <= 8; i++) { const x = -0.4 + i * 0.1; k.tube([[x, 0.58 - 0.06 * Math.sin((i / 8) * Math.PI), 0], [x + 0.03, 0.34, 0.05], [x, 0.12, 0.02]], 0.007, '#d8c79c'); } for (let j = 0; j < 5; j++) k.tube([[-0.4, 0.56 - j * 0.1, 0], [0, 0.49 - j * 0.1, 0.05], [0.4, 0.56 - j * 0.1, 0]], 0.007, '#d8c79c'); for (let i = 0; i < 5; i++) k.ball(0.036, '#d9482b', { p: [-0.32 + i * 0.16, 0.1, 0.04] }); return k; },
+  () => { const k = new Kit(); for (let r = 0; r < 3; r++) { const z = -0.25 + r * 0.25; k.tube([[-0.42, 0.34, z], [0, 0.31, z], [0.42, 0.34, z]], 0.01, '#6f6a5c'); for (let i = 0; i < 5; i++) { const x = -0.36 + i * 0.18; k.cyl(0.013, 0.02, 0.36, BEAM, { p: [x, 0.18, z], seg: 6 }); for (let l = 0; l < 6; l++) k.ball(0.06, '#5b8b34', { p: [x + between(-0.07, 0.07), 0.33 + between(-0.05, 0.05), z + between(-0.04, 0.04)], s: [1, 0.75, 1], jitter: 0.22 }); for (let l = 0; l < 6; l++) k.ball(0.021, '#67356f', { p: [x + between(-0.03, 0.03), 0.23 - l * 0.014, z + 0.05 + between(-0.015, 0.015)] }); } } return k; },
+  () => { const k = new Kit(); for (const [x, z, s] of [[-0.24, 0, 1], [0.2, -0.12, 1.25], [0.16, 0.24, 0.7]]) for (let i = 0; i < 6; i++) k.cyl(0.19 * s * (1 - (i + 1) / 6.5), 0.19 * s * (1 - i / 6.5), 0.055 * s, '#f6f2ea', { p: [x, 0.027 * s + i * 0.052 * s, z], seg: 14, jitter: 0.03 }); k.tube([[-0.05, 0.02, 0.26], [0.02, 0.2, 0.16], [0.08, 0.5, 0]], 0.014, WOOD).box(0.12, 0.02, 0.14, '#7b7f82', { p: [-0.06, 0.03, 0.29], r: [0.4, 0, 0] }); return k; },
+  () => { const k = new Kit(); k.cyl(0.03, 0.05, 0.75, '#e9e2d2', { p: [0, 0.37, 0], seg: 10 }); for (let i = 0; i < 4; i++) { const a = i * 1.571 + 0.4; k.box(0.05, 0.42, 0.02, WOOD, { p: [Math.sin(a) * -0.21, 0.76 + Math.cos(a) * 0.21, 0.07], r: [0, 0, a] }).box(0.13, 0.32, 0.012, '#f3ead7', { p: [Math.sin(a) * -0.24 + Math.cos(a) * 0.06, 0.76 + Math.cos(a) * 0.24 + Math.sin(a) * 0.06, 0.075], r: [0, 0, a] }); } k.ball(0.045, '#a06acb', { p: [0, 0.76, 0.09] }); return k; },
+  () => { const k = new Kit(); k.add(new T.SphereGeometry(0.3, 24, 10, 0, 6.284, 1.571, 1.571), WOOD, { p: [0, 0.26, 0], s: [1.5, 0.8, 0.62] }); k.add(new T.TorusGeometry(0.3, 0.025, 8, 32), '#f3ead7', { p: [0, 0.26, 0], r: [Math.PI / 2, 0, 0], s: [1.5, 0.62, 1] }); k.cyl(0.018, 0.022, 0.8, BEAM, { p: [0, 0.6, 0], seg: 8 }); const s = new T.BufferGeometry(); s.setAttribute('position', new T.Float32BufferAttribute([0.02, 0.36, 0, 0.44, 0.38, 0.1, 0.02, 0.98, 0, 0.02, 0.98, -0.01, 0.44, 0.38, 0.09, 0.02, 0.36, -0.01, -0.03, 0.4, 0, -0.03, 0.88, 0, -0.32, 0.4, 0.06, -0.32, 0.4, 0.05, -0.03, 0.88, -0.01, -0.03, 0.4, -0.01], 3)); s.computeVertexNormals(); k.add(s, '#f6efdf'); return k; },
+  () => { const k = new Kit(); for (let i = 0; i < 3; i++) { const a = i * 2.094; k.tube([[0, 0.46, 0], [Math.sin(a) * 0.12, 0.23, Math.cos(a) * 0.12], [Math.sin(a) * 0.24, 0, Math.cos(a) * 0.24]], 0.018, WOOD); } k.cyl(0.055, 0.075, 0.5, '#c89b3c', { p: [0, 0.6, 0], r: [-0.95, 0.3, 0], seg: 16 }).cyl(0.085, 0.085, 0.05, '#7c5a1e', { p: [0.06, 0.75, 0.2], r: [-0.95, 0.3, 0], seg: 16 }); return k; },
+];
+
+export function lighthouse() {
+  const k = new Kit(); let y = 0;
+  for (let i = 0; i < 7; i++) { const a = 0.52 - i * 0.043; k.cyl(a - 0.043, a, 0.42, i % 2 ? '#b8402c' : '#f4efe4', { p: [0, y + 0.21, 0], seg: 36, jitter: 0.02 }); y += 0.42; }
+  k.cyl(0.42, 0.3, 0.12, '#3b4246', { p: [0, y + 0.04, 0], seg: 30 }); for (let i = 0; i < 14; i++) k.cyl(0.01, 0.01, 0.22, '#2d3336', { p: [Math.sin(i * 0.449) * 0.4, y + 0.2, Math.cos(i * 0.449) * 0.4], seg: 6 });
+  k.add(new T.TorusGeometry(0.4, 0.013, 8, 40), '#2d3336', { p: [0, y + 0.31, 0], r: [Math.PI / 2, 0, 0] });
+  k.add(new T.CylinderGeometry(0.18, 0.18, 0.38, 20), 'lamp', { p: [0, y + 0.29, 0] }); for (let i = 0; i < 8; i++) k.cyl(0.013, 0.013, 0.4, '#2d3336', { p: [Math.sin(i * 0.785) * 0.2, y + 0.29, Math.cos(i * 0.785) * 0.2], seg: 6 });
+  for (let i = 0; i < 5; i++) k.cyl(0.29 * (1 - (i + 1) / 5.6), 0.29 * (1 - i / 5.6), 0.075, '#a93322', { p: [0, y + 0.52 + i * 0.065, 0], seg: 28 }); k.ball(0.045, '#d9b04a', { p: [0, y + 0.9, 0] });
+  windowAt(k, 0, 0.95, 0.46); windowAt(k, 0, 1.75, 0.38); windowAt(k, 0.34, 1.35, 0.25, 0.94); k.box(0.26, 0.42, 0.08, WOOD, { p: [0, 0.22, 0.5] }).box(0.36, 0.06, 0.2, STONE, { p: [0, 0.02, 0.56] });
+  return k;
+}
+export function pine(s = 1) { const k = new Kit(); k.cyl(0.03, 0.05, 0.3, BEAM, { p: [0, 0.15, 0], seg: 8 }); for (let i = 0; i < 5; i++) { const g = new T.ConeGeometry(0.3 * (1 - i * 0.17), 0.3, 11, 3); const q = g.attributes.position; for (let v = 0; v < q.count; v++) { const n = 1 + (rnd() - 0.5) * 0.3; q.setX(v, q.getX(v) * n); q.setZ(v, q.getZ(v) * n); } g.computeVertexNormals(); k.add(g, '#3b5f3f', { p: [0, 0.33 + i * 0.155, 0], r: [0, rnd() * 6, 0], jitter: 0.18, dark: 0.35 }); } const o = new Kit(); return o.put(k, { s }); }
+export function bush(s = 1, c = '#56743f') { const k = new Kit(); for (let i = 0; i < 6; i++) { const r = between(0.08, 0.14); k.ball(r, c, { p: [between(-0.12, 0.12), r * 0.7, between(-0.12, 0.12)], jitter: 0.25, dark: 0.35 }); } const o = new Kit(); return o.put(k, { s }); }
+
+// ---------- özel duraklar ----------
+export const SPOT = {
+  lighthouse: () => { const k = new Kit(); return k.put(lighthouse(), { p: [0, 0, -0.15], s: 0.42 }).put(bush(0.7), { p: [0.42, 0, -0.1] }).put(bush(0.6), { p: [-0.4, 0, -0.2] }); },
+  bottle: () => { const k = new Kit(); const pts = [[0, 0], [0.13, 0], [0.15, 0.05], [0.15, 0.36], [0.05, 0.48], [0.05, 0.62], [0.065, 0.64], [0, 0.64]].map((a) => new T.Vector2(...a)); k.add(new T.LatheGeometry(pts, 24), '#4fa58c', { p: [-0.28, 0.17, -0.08], r: [0.2, 0, -1.25] }); k.cyl(0.045, 0.04, 0.1, '#b48655', { p: [0.36, 0.37, -0.01], r: [0.2, 0, -1.25], seg: 12 }); k.cyl(0.05, 0.05, 0.36, '#f4e7c4', { p: [-0.34, 0.06, 0.26], r: [0, 0.4, Math.PI / 2], seg: 14 }); for (let i = 0; i < 6; i++) k.ball(0.04, '#b9ad99', { p: [between(-0.5, 0.5), 0.01, between(-0.5, 0.4)], s: [1.3, 0.7, 1] }); return k; },
+  dock: () => { const k = new Kit(); for (let i = 0; i < 9; i++) k.box(0.115, 0.045, 0.74, WOOD, { p: [-0.5 + i * 0.125, 0.12, 0], jitter: 0.2 }); for (const x of [-0.5, 0, 0.5]) for (const z of [-0.36, 0.36]) k.cyl(0.04, 0.045, 0.42, BEAM, { p: [x, 0.12, z], seg: 10 }); k.box(0.62, 0.2, 0.28, '#28536f', { p: [0, 0.26, -0.05], bevel: 0.45 }).box(0.56, 0.05, 0.25, '#f4efe4', { p: [0, 0.37, -0.05] }).box(0.32, 0.16, 0.18, '#f4efe4', { p: [-0.02, 0.46, -0.05] }).cyl(0.045, 0.045, 0.22, '#b8402c', { p: [0.06, 0.62, -0.05], seg: 14 }).cyl(0.047, 0.047, 0.05, '#2d3336', { p: [0.06, 0.73, -0.05], seg: 14 }); for (let i = 0; i < 3; i++) k.add(new T.BoxGeometry(0.06, 0.06, 0.2), 'lamp', { p: [-0.12 + i * 0.1, 0.47, -0.05] }); return k; },
+};
 
 // ---------- karakterler ----------
 // Boyalı minyatür: gözler parlak birer boncuk
@@ -89,7 +185,7 @@ export function die() {
     const t = new T.CanvasTexture(c); t.colorSpace = T.SRGBColorSpace; t.anisotropy = 4;
     return new T.MeshPhysicalMaterial({ map: t, roughness: 0.35, clearcoat: 0.8, clearcoatRoughness: 0.2 });
   });
-  const m = new T.Mesh(new T.RoundedBoxGeometry(0.95, 0.95, 0.95, 5, 0.15), mats); m.castShadow = true;
+  const m = new T.Mesh(new T.RoundedBoxGeometry(0.62, 0.62, 0.62, 5, 0.1), mats); m.castShadow = true;
   return m;
 }
 const NORMAL = { 3: [1, 0, 0], 4: [-1, 0, 0], 1: [0, 1, 0], 6: [0, -1, 0], 2: [0, 0, 1], 5: [0, 0, -1] };

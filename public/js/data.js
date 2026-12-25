@@ -17,7 +17,6 @@ export const DISTRICTS = [
   { id: 'tuz', name: 'Tuz Mahallesi', color: '#2f8f95', terrain: 'coast' },
   { id: 'ruzgar', name: 'Rüzgâr Mahallesi', color: '#7d5a9e', terrain: 'hill' },
   { id: 'yelken', name: 'Yelken Mahallesi', color: '#d08a1e', terrain: 'coast' },
-  { id: 'yildiz', name: 'Yıldız Mahallesi', color: '#34599c', terrain: 'hill' },
 ];
 
 const land = (name, d, price) => ({ kind: 'land', name, d, price });
@@ -26,16 +25,16 @@ const spot = (kind, name) => ({ kind, name });
 export const TILES = [
   spot('lighthouse', 'Fener'),
   land('Ağ Evi', 0, 65), land('Kovalı', 0, 75), land('Mangal', 0, 90),
-  spot('bottle', 'Şişe'),
-  land('Asmalı', 1, 105), land('Şırahane', 1, 120), land('Zeytinli', 1, 135),
   spot('dock', 'İskele'),
-  land('Tuzla', 2, 155), land('Köpüklü', 2, 175), land('Sedefli', 2, 190),
+  land('Asmalı', 1, 110), land('Şırahane', 1, 125), land('Zeytinli', 1, 140),
   spot('bottle', 'Şişe'),
-  land('Fırıldak', 3, 210), land('Uçurtma', 3, 235), land('Uğultu', 3, 255),
-  land('Yelkenci', 4, 275), land('Halatlı', 4, 300), land('Kaptanlar', 4, 330),
+  land('Tuzla', 2, 165), land('Köpüklü', 2, 185), land('Sedefli', 2, 205),
+  land('Fırıldak', 3, 230), land('Uçurtma', 3, 255),
   spot('dock', 'İskele'),
-  land('Rasathane', 5, 350), land('Kuyruklu', 5, 385), land('Samanyolu', 5, 430),
+  land('Uğultu', 3, 280),
+  land('Yelkenci', 4, 310), land('Halatlı', 4, 345),
   spot('bottle', 'Şişe'),
+  land('Kaptanlar', 4, 390),
 ];
 
 export const LEVELS = ['Boş arsa', 'Tezgâh', 'Atölye', 'Kule'];
